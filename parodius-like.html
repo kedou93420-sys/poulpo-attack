@@ -1,0 +1,2346 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Poulpo Attack</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<style>
+  body { margin:0; background:#000; display:flex; justify-content:center; align-items:center; height:100vh; font-family:monospace; overflow:hidden; touch-action:none; }
+  canvas { border:2px solid #444; image-rendering:pixelated; background:#0a0a2a; max-width:100vw; max-height:100vh; }
+</style>
+</head>
+<body>
+<canvas id="game" width="640" height="360"></canvas>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+ctx.imageSmoothingEnabled = false;
+const isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+
+// ============ PIXEL ART ENGINE ============
+function drawSprite(sprite, cx, cy, scale=1, flipX=false) {
+  const p = sprite.pixels, pal = sprite.palette;
+  const rows = p.length, cols = p[0].length;
+  const s = (sprite.scale || 1) * scale;
+  const ox = cx - (cols*s)/2, oy = cy - (rows*s)/2;
+  for (let y=0; y<rows; y++) {
+    const row = p[y];
+    for (let x=0; x<cols; x++) {
+      const c = row[x];
+      if (c === '.' || c === ' ') continue;
+      const color = pal[c]; if (!color) continue;
+      const dx = flipX ? (cols-1-x) : x;
+      ctx.fillStyle = color;
+      ctx.fillRect(ox + dx*s, oy + y*s, s, s);
+    }
+  }
+}
+
+// ============ SPRITES ============
+const SPR_PLAYER = {
+  scale: 2,
+  palette: { 'W':'#fff','B':'#1a1a1a','O':'#ff8c00','S':'#4a90e2','D':'#2c5aa0','G':'#888','C':'#a8d8ff','c':'#7ab8e8' },
+  pixels: [
+    "........CCCCCC..........","......CCCCCCCCCC........",".....CCcccccccCC........",
+    "....CCccBBBBBBccC.......","....CccBBWWBBBBcC.......","....CccBWWWWBBBBc.......",
+    "....CccBWWWWBBBBc.......","....CccBWWWWBBBBc.......",".....CccBBWWBBcc........",
+    "......SSSSSSSSSS........","....SSSSSSSSSSSSSS......","...SSSDDDDDDDDDDDSS.....",
+    "..SSSSDDDDDDDDDDDSSS....","..GGGGGGGGGGGGGGGGGG....","...DDDDDDDDDDDDDDDD.....",
+    ".....DDDDDDDDDD.........",
+  ]
+};
+const SPR_PENGUIN_DECO = {
+  scale: 2,
+  palette: { 'B':'#1a1a1a','W':'#fff','O':'#ff8c00' },
+  pixels: [
+    "...BBBBBB...","..BBBBBBBB..","..BWWBWWBB..","..BWWBWWBB..","..BBWWWWBB..",
+    "..BBOWWOB...",".BBBBBBBBB..","BBWWWWWWWBB.","BWWWWWWWWWB.","BWWWWWWWWWB.",
+    ".BWWWWWWWB..","..BWWWWWB...","..BO....OB..","...O....O...",
+  ]
+};
+
+// ============ POWER-UPS ============
+const SPR_POWERUP_P = {
+  scale: 2,
+  palette: { 'Y':'#ffcc00','O':'#ff8800','W':'#fff','B':'#000' },
+  pixels: [
+    "..YYYYYYYY..",".YYOOOOOOYY.","YYOOYYYYOOYY","YOOYWWWWYOOY","YOOYWBBWYOOY",
+    "YOOYWBBWYOOY","YOOYWWWWYOOY","YYOOYYYYOOYY",".YYOOOOOOYY.","..YYYYYYYY..",
+  ]
+};
+const SPR_POWERUP_L = {
+  scale: 2,
+  palette: { 'B':'#3498db','L':'#a8d8ff','W':'#fff','D':'#1f618d' },
+  pixels: [
+    "..BBBBBBBB..",".BBLLLLLLBB.","BBLLWWWWLLBB","BLLWWBBWWLLB","BLLWWBBWWLLB",
+    "BLLWWBBWWLLB","BLLWWWWWWLLB","BBLLWWWWLLBB",".BBLLLLLLBB.","..BBBBBBBB..",
+  ]
+};
+const SPR_POWERUP_I = {
+  scale: 2,
+  palette: { 'P':'#9b59b6','L':'#d7bde2','W':'#fff','K':'#000' },
+  pixels: [
+    "..PPPPPPPP..",".PPLLLLLLPP.","PPLLKKKKLLPP","PPLKKKKKKLPP","PPLKKKKKKLPP",
+    "PPLLKKKKLLPP",".PPLLLLLLPP.","..PPPPPPPP..","...P....P...","..P......P..",
+  ]
+};
+const SPR_POWERUP_H = {
+  scale: 2,
+  palette: { 'R':'#e74c3c','D':'#a93226','W':'#fff' },
+  pixels: [
+    "..RR..RR..",".RRRRRRRR.","RRRRRRRRRR","RRRRRRRRRR","RRRRRRRRRR",
+    ".RRRRRRRR.","..RRRRRR..","...RRRR...","....RR....","..........",
+  ]
+};
+const POWERUP_SPRITES = { P: SPR_POWERUP_P, L: SPR_POWERUP_L, I: SPR_POWERUP_I, H: SPR_POWERUP_H };
+
+// ============ ENNEMIS ============
+const ENEMY_SPRITES = {
+  fish: { scale: 2, palette: { 'R':'#ff5533','W':'#fff','K':'#000','O':'#ff8800','Y':'#ffff00' },
+    pixels: [
+      "....RRRRRR......","..RRRRWWRRRR....",".RRWWWWWWRRWRR..","RRWWKWWWWWWWWRR.",
+      "RRWKKWWWWWWWWRRR","RRWKKWWWWRRRWRRR","RRWWWWWWWWWWWRRR",".RRWWWWWWRRWRR..",
+      "..RRRRRRRRRRR...","...RRRRRRRRR....","....YYYYYY......","....OOOOOO......",
+      "....YYYYYY......",".....YYYY.......",
+    ]
+  },
+  penguin: { scale: 2, palette: { 'B':'#1a1a1a','W':'#fff','O':'#ff8c00','R':'#cc2222' },
+    pixels: [
+      "....BBBBBB......","...BBBBBBBB.....","..BBBWWWWBBB....","..BBWWWWWWBB....",
+      ".BBOWWWWWWOB....",".BBOOWWWWWOB....",".BBBBWWWWBB.....","..BBWWWWWWB.....",
+      "...BWWWWWWB.....","...BWWWWWWB.....","...BWWWWWWB.....","...BWWWWWWB.....",
+      "....BWWWWB......","....BOOOOB......","....RO..OR......","....R......R....",
+    ]
+  },
+  ufo: { scale: 2, palette: { 'P':'#9b59b6','D':'#5b2c6f','L':'#ffff00','R':'#ff00ff','C':'#c39bd3','W':'#fff','Y':'#00ffff' },
+    pixels: [
+      ".......CCCCCC.......",".....CCCCCCCCCC.....","....CCPPWWWWPPCC....","...CCPPPWWWWPPPCC...",
+      "..CCPPPPPPPPPPPPCC..","..CPPPPPPPPPPPPPP...",".DDDDDDDDDDDDDDDDDD.","DDDDDDDDDDDDDDDDDDDD",
+      "DLLLLRRRRLLLLRRRRLLD","DDDDDDDDDDDDDDDDDDDD",".DDDDDDDDDDDDDDDDDD.","..DDDDDDDDDDDDDDDD..",
+      "...LLLL..YYYY..LLL..","....LL....YY....LL..",".....L..........L...","......RR....RR......",
+    ]
+  },
+  crab: { scale: 2, palette: { 'R':'#e74c3c','D':'#a93226','W':'#fff','K':'#000' },
+    pixels: [
+      "..RR......RR....",".RRRR....RRRR...","RRRRRR..RRRRRR..","RRDRRRRRRRRDRR..",
+      "RRRDRRRRRRRDRR..",".RRRDDDDDDRRR...","..RRWWWWWWRR....","..RWWKWWKWWR....",
+      "..RWWKWWKWWR....","..RRWWWWWWRR....","...RRRRRRRR.....","...D......D.....",
+      "..D........D....","..D........D....",
+    ]
+  },
+  jelly: { scale: 2, palette: { 'P':'#9b59b6','L':'#d7bde2','W':'#fff','K':'#000' },
+    pixels: [
+      "....PPPPPP......","..PPPPPPPPPP....",".PPPLLLLLLPPP...",".PPLLWWWWLLPP...",
+      "PPLLWWKKWWLLPP..","PPLLWWKKWWLLPP..","PPLLWWWWWWLLPP..",".PPLLWWWWLLPP...",
+      ".PPPLLLLLLPPP...","..PPPPPPPPPP....","...P.P.P.P......","..P.P.P.P.P.....",
+      "..P..P.P..P.....",".P..P...P..P....",".P.P.....P.P....",
+    ]
+  },
+  rock: { scale: 2, palette: { 'G':'#7f8c8d','D':'#566573','L':'#aeb6bf','K':'#000' },
+    pixels: [
+      "....GGGGGG......","..GGLLLLLLGG....",".GLLLLGGGGLLG...",".GLLGGGDDGGLG...",
+      "GLLGDDGGDDGLLG..","GLGDDGGGGDDGLG..","GLLGDDGGDDGLLG..",".GLGGDDDDGGLG...",
+      ".GLLLGGGGLLLG...","..GGLLLLLLGG....","....GGGGGG......","....GDDDDG......",
+      "....GDDDDG......","....GGGGGG......",
+    ]
+  },
+  monkey: { scale: 2, palette: { 'B':'#8b4513','W':'#fff','K':'#000','T':'#ffcc99' },
+    pixels: [
+      "....BBBBBB......","...BBBBBBBB.....","..BBTTTTTTBB....","..BTTWKKTTTB....",
+      "..BTTWKKTTTB....","..BTTTTTTTTB....","..BBTTTTTTBB....","...BBBBBBBB.....",
+      "..BBBBBBBBBB....",".BBWBBBBBBWBB...",".BBBBTTTTBBBB...",".BBBBTTTTBBBB...",
+      "..BBBTTTTBBB....","..BB.BBBB.BB....","..B..B..B..B....","..B..B..B..B....",
+    ]
+  },
+  bird: { scale: 2, palette: { 'B':'#3498db','W':'#fff','K':'#000','Y':'#f1c40f','O':'#e67e22' },
+    pixels: [
+      "..BB............",".BBBB...........","BBBWBB..........","BBWWKBB.........",
+      "BBWWKBBB........",".BBBWBBBB.......","..BBBBBBBB......","..BBBBBBBBB.....",
+      "...BBBBBBBBB....","....BBBBBBBBB...",".....BBBBBBBBB..","......BBBBBBBB..",
+      ".......BBBBBBB..","........YBBBBB..",".......YOOBBBB..","......YOOO..BB..",
+    ]
+  },
+  bee: { scale: 2, palette: { 'Y':'#f1c40f','K':'#000','W':'#fff','B':'#3498db' },
+    pixels: [
+      "..WW......WW....",".WWWW....WWWW...","WWWWWW..WWWWWW..",".WWWWWBBWWWWW...",
+      "..WWBYYYYYBWW...","...YYYYYYYY.....","..KKYYYYYYKK....","..KKYYYYYYKK....",
+      "...KYYYYYYK.....","....KYYYYK......",".....KYYK.......","......KK........","......K.........",
+    ]
+  },
+  polar: { scale: 2, palette: { 'W':'#ecf0f1','B':'#bdc3c7','K':'#000' },
+    pixels: [
+      "..WW......WW....",".WWWW....WWWW...",".WKKW....WKKW...",".WWWWWWWWWWWW...",
+      "..WWWWWWWWWW....","...WWKWWKWW.....","...WWKWWKWW.....","...WWWWWWWW.....",
+      "....WWWWWW......","..WWWWWWWWWW....",".WWWWWWWWWWWW...",".WWBWWWWWWBWW...",
+      ".WWWWWWWWWWWW...","..WWWWWWWWWW....","..WW......WW....","..WW......WW....",
+    ]
+  },
+  ice: { scale: 2, palette: { 'C':'#a8d8ff','L':'#d6eaf8','W':'#fff','D':'#5dade2' },
+    pixels: [
+      "....CCCCCC......","...CCCCCCCC.....","..CCLLLLLLCC....",".CCLLWWWWLLCC...",
+      "CCLLWWWWWWLLCC..","CCLLWWWWWWLLCC..","CCLLWWWWWWLLCC..","CCLLWWWWWWLLCC..",
+      ".CCLLWWWWLLCC...","..CCLLLLLLCC....","...CCCCCCCC.....","..DD.CCCC.DD....",
+      "..DD..CC..DD....","..DD......DD....","..DD......DD....",
+    ]
+  },
+  demon: { scale: 2, palette: { 'R':'#c0392b','D':'#7b241c','K':'#000','W':'#fff' },
+    pixels: [
+      "..R..........R..",".RR..RRRRR...RR.",".RRR.RRRRR..RRR.","..RRRRRRRRRRRR..",
+      "..RRRWWWRRWWRRR.","..RRWWKWWKWWWRR.","..RRWWKWWKWWWRR.","..RRRWWWRRWWRRR.",
+      "..RRRRRRRRRRRR..","..RRRKKKKKKRRR..","..RRKKWWWWKKRR..","..RRKWKWWKWKRR..",
+      "..RRKKWWWWKKRR..","..RRRKKKKKKRRR..","...RRRRRRRRRR...","...R.RR..RR.R...",
+      "..R..R....R..R..","..R..R....R..R..",
+    ]
+  },
+  bat: { scale: 2, palette: { 'P':'#6c3483','D':'#4a235a','K':'#000','W':'#fff' },
+    pixels: [
+      "PP..........PP","PPP........PPP","PPPP......PPPP","PPPPPP..PPPPPP",
+      "PPPPPPPPPPPPPP",".PPPPPPPPPPPP.","..PPPWKKWPPP..","..PPPWKKWPPP..",
+      "..PPPPPPPPPP..","...PPPPPPPP...","...PPKPPKPP...","....P.P.P.....",
+      ".....P.P......","......P.......",
+    ]
+  },
+  eye: { scale: 2, palette: { 'W':'#fff','K':'#000','R':'#e74c3c','D':'#7b241c','Y':'#f1c40f' },
+    pixels: [
+      "....WWWWWW......","..WWWWWWWWWW....",".WWWWKKKKWWWW...","WWWKKRRRRKKWWW..",
+      "WWKRRKKKKRRKWW..","WWKRRKYYKRRKWW..","WWKRRKYYKRRKWW..","WWKRRKKKKRRKWW..",
+      "WWWKKRRRRKKWWW..",".WWWWKKKKWWWW...","..WWWWWWWWWW....","....WWWWWW......",
+      "....D.D.D.......","...D.D.D.D......","..D..D..D.D.....",".D...D...D.D....",
+    ]
+  },
+  shark: { scale: 2, palette: { 'G':'#7f8c8d','D':'#566573','W':'#fff','K':'#000','R':'#e74c3c' },
+    pixels: [
+      "........GGGGGG......","......GGGGGGGGGG....",".....GGGGGGGGGGGG...","....GGWWWWWWGGGG....",
+      "....GWWKWWKWWGGG....","....GWWKWWKWWGGG....","....GWWWWWWWWGGG....","....GGGKKKKGGGG.....",
+      "....GGGGGGGGGG......","...GGGGGGGGGGG......","..GGGGGGGGGGGG......",".GGGGGGGGGGGG.......",
+      "..R..R............","..R..R............",
+    ]
+  },
+  octopus: { scale: 2, palette: { 'P':'#8e44ad','D':'#5b2c6f','W':'#fff','K':'#000' },
+    pixels: [
+      "....PPPPPP......","..PPPPPPPPPP....",".PPPPPWWPPPP....","PPPPPWKKWPPPP...",
+      "PPPPPWKKWPPPP...",".PPPPPPPPPPPP...",".PPPPPPPPPPPP...","..PPPPPPPPPP....",
+      "...P.P.P.P......","..P.P.P.P.P.....","..P..P.P..P.....",".P..P...P..P....",
+      ".P.P.....P.P....","..P.......P.....",
+    ]
+  },
+  eel: { scale: 2, palette: { 'G':'#27ae60','D':'#1e8449','W':'#fff','K':'#000','Y':'#f1c40f' },
+    pixels: [
+      "..GGGGGG........","..GGGGGGGG......","..GGGGGGGGGG....","..GGWWKGGGGGG...",
+      "..GGWWKGGGGGGGG.","..GGGGGGGGGGGGGG","..GGGGGGGGGGGG..","..GGGGGGGGGGGG..",
+      "..YYYYYYYYYYYY..","..YYYYYYYYYYYY..","..DDDDDDDDDDDD..","..DDDDDDDDDDDD..",
+      "..DDDDDDDDDDDD..","..DDDDDDDDDDDD..",
+    ]
+  },
+  scarab: { scale: 2, palette: { 'Y':'#f1c40f','O':'#d68910','K':'#000','W':'#fff' },
+    pixels: [
+      "....YYYYYY......","..YYYYYYYYYY....",".YYYYYYYYYYYY...",".YYWWKYYKWWYY...",
+      ".YYWWKYYKWWYY...",".YYYYYYYYYYYY...",".YYYYYYYYYYYY...","..YYYYYYYYYY....",
+      "..O.O..O.O......","..O.O..O.O......","..O........O....","..O........O....",
+      "..O........O....","..O........O....",
+    ]
+  },
+  vulture: { scale: 2, palette: { 'B':'#5d4037','D':'#3e2723','W':'#fff','K':'#000','Y':'#f1c40f','O':'#e67e22' },
+    pixels: [
+      "..BB............",".BBBB...........","BBBWBB..........","BBWWKBB.........",
+      "BBWWKBBB........",".BBBWBBBB.......","..BBBBBBBB......","..BBBBBBBBB.....",
+      "...BBBBBBBBB....","....BBBBBBBBB...",".....BBBBBBBBB..","......BBBBBBBB..",
+      ".......BBBBBBB..","........YBBBBB..",".......YOOBBBB..","......YOOO..BB..",
+    ]
+  },
+  sandworm: { scale: 2, palette: { 'Y':'#d4ac0d','D':'#9a7d0a','W':'#fff','K':'#000','R':'#e74c3c' },
+    pixels: [
+      "....YYYYYY......","..YYYYYYYYYY....",".YYYYYYYYYYYY...",".YYWWKYYKWWYY...",
+      ".YYWWKYYKWWYY...",".YYYYYYYYYYYY...",".YYYYYYYYYYYY...","..YYKKKKKKYY....",
+      "...YYYYYYYY.....","..YYYYYYYYYY....",".YYYYYYYYYYYY...","..YYDDDDDDYY....",
+      "...YYYYYYYY.....","..YYYYYYYYYY....",
+    ]
+  },
+  robot: { scale: 2, palette: { 'G':'#95a5a6','D':'#7f8c8d','R':'#e74c3c','Y':'#f1c40f','K':'#000','W':'#fff' },
+    pixels: [
+      "....GGGGGG......","..GGGGGGGGGG....",".GGRRGGGGGRRG...",".GGRRGGGGGRRG...",
+      ".GGGGGGGGGGGG...",".GGYYGGGGYYGG...",".GGGGGGGGGGGG...","..GGGGGGGGGG....",
+      "..GGGGGGGGGG....","..GDDDDDDDDG....","..GGGGGGGGGG....","..GDDDDDDDDG....",
+      "..GGGGGGGGGG....","..G.DDDDDD.G....","..G........G....","..G........G....",
+    ]
+  },
+  gear: { scale: 2, palette: { 'G':'#7f8c8d','L':'#95a5a6','D':'#566573','K':'#000' },
+    pixels: [
+      "....GG..GG......","...GGG..GGG.....","..GGLLLLLLGG....",".GGLLLLLLLLGG...",
+      ".GLLKKKKKKLLG...",".GLLKKKKKKLLG...",".GGLLLLLLLLGG...","..GGLLLLLLGG....",
+      "...GGG..GGG.....","....GG..GG......","...DD....DD.....","..DDD....DDD....",
+      "..DD......DD....","...D......D.....",
+    ]
+  },
+  drone: { scale: 2, palette: { 'G':'#95a5a6','D':'#7f8c8d','R':'#e74c3c','Y':'#f1c40f','K':'#000' },
+    pixels: [
+      "..GG......GG....",".GGGG....GGGG...","..GGGGGGGGGG....","...GGGGGGGG.....",
+      "...GGRRRRGGG....","...GGRRRRGGG....","...GGGGGGGG.....","....GGGGGG......",
+      "....GYYGGY......",".....GGGG.......","....DDDDDD......","...DDDDDDDD.....",
+      "....DD..DD......","....D....D......",
+    ]
+  },
+  ghost: { scale: 2, palette: { 'W':'#fff','L':'#ecf0f1','K':'#000','P':'#9b59b6','B':'#bdc3c7' },
+    pixels: [
+      "....WWWWWW......","..WWWWWWWWWW....",".WWWWWWWWWWWW...",".WWKKWWWWKKWW...",
+      ".WWKKWWWWKKWW...",".WWWWWWWWWWWW...",".WWWWKKKKWWWW...",".WWWWWWWWWWWW...",
+      ".WWWWWWWWWWWW...",".WWWWWWWWWWWW...",".WWWWWWWWWWWW...",".WBWBWBWBWBW....",
+      ".B.B.B.B.B.B....","................",
+    ]
+  },
+  skeleton: { scale: 2, palette: { 'W':'#ecf0f1','K':'#000','R':'#e74c3c','G':'#95a5a6' },
+    pixels: [
+      "....WWWWWW......","..WWWWWWWWWW....",".WWKKWWWWKKWW...",".WWKKWWWWKKWW...",
+      ".WWWWWWWWWWWW...",".WWWWWWWWWWWW...",".WWWKWWWWKWWW...",".WWWWKKKKWWWW...",
+      "..WWWWWWWWWW....","..WWKWWWWKWW....","..WWWWWWWWWW....","..WWKWWWWKWW....",
+      "..WWWWWWWWWW....","..WKWKWKWKW.....","..W.W.W.W.W.....","................",
+    ]
+  },
+  reaper: { scale: 2, palette: { 'B':'#1a1a1a','D':'#000','W':'#fff','K':'#000','R':'#e74c3c','Y':'#f1c40f' },
+    pixels: [
+      "..BBBBBBBB......",".BBBBBBBBBB.....",".BBWWKBBWWKBB...",".BBWWKBBWWKBB...",
+      ".BBBBBBBBBBBB...",".BBBBBBBBBBBB...","..BBBBBBBBBB....","..BBBBBBBBBB....",
+      "..BBBBBBBBBB....","..BBBBBBBBBB....","...BBBBBBBB.....","...BBBBBBBB.....",
+      "...BBBBBBBB.....","..BBBB..BBBB....","..BB......BB....","..BB......BB....",
+    ]
+  },
+  alien: { scale: 2, palette: { 'G':'#2ecc71','D':'#27ae60','W':'#fff','K':'#000','P':'#9b59b6' },
+    pixels: [
+      "....GGGGGG......","..GGGGGGGGGG....",".GGGGGGGGGGGG...",".GGWWKKKKWWGG...",
+      ".GGWWKKKKWWGG...",".GGGGGGGGGGGG...",".GGGGGGGGGGGG...","..GGGGGGGGGG....",
+      "..GGGGGGGGGG....","...GGGGGGGG.....","...GG.PP.GG.....","..GG..PP..GG....",
+      "..GG..PP..GG....","..GG......GG....","..G........G....","..G........G....",
+    ]
+  },
+  ufo_purple: { scale: 2, palette: { 'P':'#9b59b6','D':'#5b2c6f','L':'#ffff00','R':'#ff00ff','C':'#c39bd3','W':'#fff','Y':'#00ffff' },
+    pixels: [
+      ".......CCCCCC.......",".....CCCCCCCCCC.....","....CCPPWWWWPPCC....","...CCPPPWWWWPPPCC...",
+      "..CCPPPPPPPPPPPPCC..","..CPPPPPPPPPPPPPP...",".DDDDDDDDDDDDDDDDDD.","DDDDDDDDDDDDDDDDDDDD",
+      "DLLLLRRRRLLLLRRRRLLD","DDDDDDDDDDDDDDDDDDDD",".DDDDDDDDDDDDDDDDDD.","..DDDDDDDDDDDDDDDD..",
+      "...LLLL..YYYY..LLL..","....LL....YY....LL..",".....L..........L...","......RR....RR......",
+    ]
+  },
+  comet: { scale: 2, palette: { 'Y':'#f1c40f','O':'#e67e22','R':'#e74c3c','W':'#fff','K':'#000' },
+    pixels: [
+      "......YYYYY.....",".....YYYYYYY....","....YYYYYYYY....","...YYOOWWWYY....",
+      "...YOOWKKWWY....","...YOOWKKWWY....","...YYOOWWWYY....","....YYYYYYYY....",
+      ".....YYYYYYY....","......YYYYY.....",".......OO.......",".......OO.......",
+      "......OO........",".....OO.........","....OO..........","...OO...........",
+    ]
+  },
+};
+
+// ============ BOSS SPRITES ============
+const SPR_BOSS1 = {
+  scale: 4,
+  palette: { 'R':'#e74c3c','D':'#a93226','W':'#fff','K':'#000','M':'#7a0000' },
+  pixels: [
+    "......DDDDDDDDDDDD......","....DDRRRRRRRRRRRRDD....","...DRRRRRRRRRRRRRRRRD...",
+    "..DRRRRRRRRRRRRRRRRRRD..","..DRRRRRRRRRRRRRRRRRRD..",".DRRRRRRRRRRRRRRRRRRRRD.",
+    ".DRRRWWWRRRRRRWWWRRRRD.",".DRRWWWWWRRRRWWWWWRRRD.",".DRWWWWWWWRRWWWWWWWRRD.",
+    ".DRWWKKWWWRRWWKKWWWRRD.",".DRWWKKWWWRRWWKKWWWRRD.",".DRWWWWWWWRRWWWWWWWRRD.",
+    ".DRRWWWWWRRRRWWWWWRRRD.",".DRRRWWWRRRRRRWWWRRRRD.",".DRRRRRRRRRRRRRRRRRRRD.",
+    ".DRRRRRRRRRRRRRRRRRRRD.",".DRRRMMMMMMRRMMMMMMRRD.",".DRRMMKKKKMMRRMMKKKKMMD.",
+    ".DRMMKKKKKKMMMKKKKKKMMD.",".DRMMKKWWKKMMMKKWWKKMMD.",".DRMMKKWWKKMMMKKWWKKMMD.",
+    ".DRMMMKKKKMMMKKKKKKMMMD.",".DRRRMMMMMMRRRMMMMMMRRD.",".DRRRRRRRRRRRRRRRRRRRD.",
+    "..DRRRRRRRRRRRRRRRRRD..","..DRRRRRRRRRRRRRRRRRD..",".DRRRRDDRRRRRRRRDDRRRD.",
+    ".DRRDDRRDDRRRRDDRRDDRD.","DRRDDRRDDDRRDDDRRDDRRDD","DRDDDRRDDDDDDDDRRDDDRRD",
+    "DDDDRRDDDDDDDDDDRRDDDDD","DRRDDRRDDDDDDDDRRDDDRRD","DRDDDRRDDDDDDDDRRDDDRRD",
+    "DRDDDRRDDDDDDDDRRDDDRRD","DRDDDRRDDDDDDDDRRDDDRRD",".DRDDRRDDDDDDDDRRDDDRD.",
+    "..DDDRRDDDDDDDDRRDDDD..","...DDRR.DDDDDDDDRRDD...","....DR...DDDDDD...RD...",
+    "........DDDDDDDD........",
+  ]
+};
+const SPR_BOSS2 = {
+  scale: 4,
+  palette: { 'Y':'#f1c40f','O':'#d68910','K':'#000','W':'#fff','R':'#e74c3c','G':'#7d6608' },
+  pixels: [
+    "......OOOOOOOOOO......","....OOYYYYYYYYYYOO....","...OYYYYYYYYYYYYYYO...",
+    "..OYYYYYYYYYYYYYYYYO..","..OYYYYYYYYYYYYYYYYO..",".OYYYYYYYYYYYYYYYYYYO.",
+    ".OYYYYYYOOOOOOYYYYYYO.",".OYYYYYOOWWWWOOYYYYYO.",".OYYYYOOWWWWWWOOYYYYO.",
+    ".OYYYYOWWKKKKWWOOYYYO.",".OYYYYOWWKKKKWWOOYYYO.",".OYYYYOOWWWWWWOOYYYYO.",
+    ".OYYYYYOOWWWWOOYYYYYO.",".OYYYYYYOOOOOOYYYYYYO.",".OYYYYYYYYYYYYYYYYYYO.",
+    ".OYYYYYYYYYYYYYYYYYYO.",".OOOOOOOOOOOOOOOOOOOO.","..OYYYYYYYYYYYYYYYYO..",
+    "..OYYYYYYYYYYYYYYYYO..",".OYYYYYYOOOOOOYYYYYYO.",".OYYYYYOORRRRROOYYYYO.",
+    ".OYYYYOORRRRRRROOYYYO.",".OYYYYORRRRRRRRROOYYO.",".OYYYYORRRRRRRRROOYYO.",
+    ".OYYYYOORRRRRRROOYYYO.",".OYYYYYOORRRRROOYYYYO.",".OYYYYYYOOOOOOYYYYYYO.",
+    "..OYYYYYYYYYYYYYYYYO..","...OYYYYYYYYYYYYYYO...","....OOYYYYYYYYYYOO....",
+    "......OOOOOOOOOO......","..G...G......G...G....","..G...G......G...G....",
+    "...G...G......G...G...","...G...G......G...G...","....G...G......G...G..",
+    "....G...G......G...G..",".....G...G......G...G.",".....G...G......G...G.",
+  ]
+};
+const SPR_BOSS3 = {
+  scale: 4,
+  palette: { 'G':'#27ae60','D':'#1e8449','R':'#e74c3c','W':'#fff','K':'#000','Y':'#f1c40f' },
+  pixels: [
+    "..........GGGGGG..........","........GGGGGGGGGG........",".......GGGGGGGGGGGG.......",
+    "......GGGGGGGGGGGGGG......",".....GGGGGGGGGGGGGGGG.....","....GGGGGGGGGGGGGGGGGG....",
+    "....GGGGGGGGGGGGGGGGGG....","....GDDDDDDDDDDDDDDDDG....","....GDRRRRRRRRRRRRRRDG....",
+    "....GDRWWRWWRWWRWWRRDG....","....GDRRRRRRRRRRRRRRDG....","....GDRWWRWWRWWRWWRRDG....",
+    "....GDRRRRRRRRRRRRRRDG....","....GDRWWRWWRWWRWWRRDG....","....GDRRRRRRRRRRRRRRDG....",
+    "....GDDDDDDDDDDDDDDDDG....","....GGGGGGGGGGGGGGGGGG....",".....GGGGGGGGGGGGGGGG.....",
+    "......GGGGGGGGGGGGGG......",".......GGGGGGGGGGGG.......","........GGGGGGGGGG........",
+    "..........GGGGGG..........","............GG............","...........GGGG...........",
+    "..........GGGGGG..........",".........GGGGGGGG.........","........GGGGGGGGGG........",
+    ".......GGGGGGGGGGGG.......","......GGGGGGGGGGGGGG......",".....GGGGGGGGGGGGGGGG.....",
+    ".....GYYGGGGGGGGGGYYG.....",".....GGGGGGGGGGGGGGGG.....","......GGGGGGGGGGGGGG......",
+    ".......GGGGGGGGGGGG.......","........GGGGGGGGGG........","..........GGGGGG..........",
+    "............GG............","............GG............","............GG............","...........GGGG...........",
+  ]
+};
+const SPR_BOSS4 = {
+  scale: 4,
+  palette: { 'W':'#ecf0f1','B':'#bdc3c7','K':'#000','O':'#ff8c00','R':'#e74c3c','G':'#2ecc71','Y':'#f1c40f' },
+  pixels: [
+    ".......BBBBBBBB.......",".....BBWWWWWWWWBB.....","....BWWWWWWWWWWWWB....",
+    "...BWWWWWWWWWWWWWWB...","...BWWWWWWWWWWWWWWB...","...BWWKKWWWWWWKKWWB...",
+    "...BWWKKWWWWWWKKWWB...","...BWWWWWWWWWWWWWWB...","...BWWWWWWOOOOOWWWB...",
+    "...BWWWWWWOOOOOWWWB...","....BWWWWWWWWWWWWB....",".....BBWWWWWWWWBB.....",
+    "......BBBBBBBBBB......",".....BWWWWWWWWWWB.....","....BWWWWWWWWWWWWB....",
+    "...BWWWWWWWWWWWWWWB...","...BWWWWWWWWWWWWWWB...","..BWWKKKWWWWWWKKKWWB..",
+    "..BWKKKKKWWWWKKKKKWB..","..BWKKKKKWWWWKKKKKWB..","..BWKKKKKWWWWKKKKKWB..",
+    "..BWWKKKWWWWWWKKKWWB..","...BWWWWWWWWWWWWWWB...","...BWWWWWWWWWWWWWWB...",
+    "....BWWWWWWWWWWWWB....",".....BWWWWWWWWWWB.....","......BBBBBBBBBB......",
+    ".....BWWWWWWWWWWB.....","....BWWWWWWWWWWWWB....","...BWWWWWWWWWWWWWWB...",
+    "..BWWWWWWWWWWWWWWWWB..","..BWWWWWWWWWWWWWWWWB..","..BWWWWWWWWWWWWWWWWB..",
+    "..BWWWWWWWWWWWWWWWWB..","..BWWWWWWWWWWWWWWWWB..","..BWWWWWWWWWWWWWWWWB..",
+    "..BWWWWWWWWWWWWWWWWB..","..BWWWWWWWWWWWWWWWWB..","..BWWWWWWWWWWWWWWWWB..",
+    "..BWWWWWWWWWWWWWWWWB..","..BWWWWWWWWWWWWWWWWB..","..BWWWWWWWWWWWWWWWWB..",
+    "..BWWWWWWWWWWWWWWWWB..","...BBBBBBBBBBBBBBBB...","......................",
+    "..GG......GG......GG..","..GG......GG......GG..","..GG......GG......GG..",
+    "..YY......YY......YY..","..YY......YY......YY..",
+  ]
+};
+const SPR_BOSS5 = {
+  scale: 4,
+  palette: { 'R':'#c0392b','D':'#7b241c','K':'#000','W':'#fff','Y':'#f1c40f' },
+  pixels: [
+    "....Y..Y..Y..Y..Y....","....YY.YY.YY.YY.Y....","....YYYYYYYYYYYYYY....",
+    "....YYYYYYYYYYYYYY....","....RRRRRRRRRRRRRR....","...RRRRRRRRRRRRRRRR...",
+    "..RRRRRRRRRRRRRRRRRR..","..RRRRRRRRRRRRRRRRRR..",".RRRRRRRRRRRRRRRRRRRR.",
+    ".RRRRRRRRRRRRRRRRRRRR.",".RRRRRWWWRRRRWWWRRRRR.",".RRRRWWWWWRRWWWWWRRRR.",
+    ".RRRWWKKWWWRWWKKWWWRRR.",".RRRWWKKWWWRWWKKWWWRRR.",".RRRWWWWWWWRWWWWWWWRRR.",
+    ".RRRRWWWWWRRWWWWWRRRR.",".RRRRRWWWRRRRWWWRRRRR.",".RRRRRRRRRRRRRRRRRRRR.",
+    ".RRRRRRRRRRRRRRRRRRRR.",".RRRRRKKKKKKKKKKRRRRR.",".RRRRKKWWWWWWWWKKRRRR.",
+    ".RRRKKWWWWWWWWWWKKRRR.",".RRRKWKKWKKWKKWWWKRKR.",".RRRKWKKWKKWKKWWWKRKR.",
+    ".RRRKKWWWWWWWWWWKKRRR.",".RRRRKKWWWWWWWWKKRRRR.",".RRRRRKKKKKKKKKKRRRRR.",
+    ".RRRRRRRRRRRRRRRRRRRR.","..RRRRRRRRRRRRRRRRRR..","..RRRRRRRRRRRRRRRRRR..",
+    "...RRRRRRRRRRRRRRRR...","...RRRRRRRRRRRRRRRR...","....RRRRRRRRRRRRRR....",
+    "....DDRRRRRRRRRRDD....","....DDDRRRRRRRRDDD....","...DDDDDRRRRRRDDDDD...",
+    "...DDDDDDDDDDDDDDDD...","..DDDDDDDDDDDDDDDDDD..","..DDDD..DDDDDD..DDDD..",
+    "..DDDD..DDDDDD..DDDD..","..DDDD..DDDDDD..DDDD..","..DDDD..DDDDDD..DDDD..",
+    "..DDDD..DDDDDD..DDDD..","..DDDD..DDDDDD..DDDD..","..DDDD..DDDDDD..DDDD..",
+    "..DDDD..DDDDDD..DDDD..","..DDDD..DDDDDD..DDDD..",
+  ]
+};
+const SPR_BOSS6 = {
+  scale: 4,
+  palette: { 'G':'#7f8c8d','D':'#566573','W':'#fff','K':'#000','R':'#e74c3c','Y':'#f1c40f' },
+  pixels: [
+    "........GGGGGGGGGG......","......GGGGGGGGGGGGGG....",".....GGGGGGGGGGGGGGGG...",
+    "....GGGGGGGGGGGGGGGGGG..","...GGGWWWWWWWGGGGGGGGGG.","...GGWWWWWWWWWGGGGGGGGG.",
+    "..GGWWKKWWWWWWWGGGGGGGG.","..GGWKKKWWWWWWGGGGGGGGG.",".GGWWKKKWWWWWWGGGGGGGGGG",
+    ".GGGWWKWWWWWWWWGGGGGGGGG",".GGGGWWWWWWWWWGGGGGGGGGG","..GGGGGGGGGGGGGGGGGGGG..",
+    "..GGGGGGGGGGGGGGGGGGG...","...GGGGGGGGGGGGGGGGG....","....GGGGGGGGGGGGGGG.....",
+    ".....GGGGGGGGGGGGG......","......GGGGGGGGGGG.......",".......GGGGGGGGG........",
+    "....WW......GGGG........","...WWWW.....GGGG........","..WWWWWW....GGGG........",
+    "..WWWWWW....GGGG........","...WWWW.....GGGG........","....WW......GGGG........",
+    "...........GGGGGGG......","..........GGGGGGGGG.....",".........GGGGGGGGGGG....",
+    "........GGGGGGGGGGGGG...",".......GGGGGGGGGGGGGGG..","......GGGGGGGGGGGGGGGG..",
+    "......GGGGGGGGGGGGGGGG..","......GGGGGGGGGGGGGGGG..","......GGGGGGGGGGGGGGGG..",
+    ".......GGGGGGGGGGGGGGG..","........GGGGGGGGGGGGGG..",".........GGGGGGGGGGGG...",
+    "..........GGGGGGGGGGG...","...........GGGGGGGGGG...","............GGGGGGGG....",
+    ".............GGGGGG.....","..............GGGG......","...............GG.......",
+  ]
+};
+const SPR_BOSS7 = {
+  scale: 4,
+  palette: { 'Y':'#f1c40f','O':'#d68910','K':'#000','W':'#fff','R':'#e74c3c','B':'#3498db' },
+  pixels: [
+    "....YYYYYYYYYYYYYY....","...YYYYYYYYYYYYYYYY...","..YYYYYYYYYYYYYYYYYY..",
+    "..YYYYYYYYYYYYYYYYYY..",".YYYYYYYYYYYYYYYYYYYY.",".YYYYYYOOOOOOYYYYYYY.",
+    ".YYYYYOOOOOOOOOYYYYYY.",".YYYYOOWWWWWWWOOYYYYY.",".YYYYOWWWKKKKWWWOYYYY.",
+    ".YYYYOWWWKKKKWWWOYYYY.",".YYYYOOWWWWWWWOOYYYYY.",".YYYYYYOOOOOOYYYYYYY.",
+    ".YYYYYYYYYYYYYYYYYYYY.",".YYYYYYYYYYYYYYYYYYYY.","..YYYYYYYYYYYYYYYYYY..",
+    "..YYYYYYYYYYYYYYYYYY..","...YYYYYYYYYYYYYYYY...","....YYYYYYYYYYYYYY....",
+    "....YYYYYYYYYYYYYY....",".....YYYYYYYYYYYY.....",".....YYYYYYYYYYYY.....",
+    "....YYOOOOOOOOYYYY....","....YYOOWWWWWWOOYY....","....YYOOWKKKKWWOOY....",
+    "....YYOOWKKKKWWOOY....","....YYOOWWWWWWOOYY....","....YYOOOOOOOOYYYY....",
+    ".....YYYYYYYYYYYY.....",".....YYYYYYYYYYYY.....",".....YYYYYYYYYYYY.....",
+    ".....YYYYYYYYYYYY.....","....YYYYYYYYYYYYYY....","....YYYYYYYYYYYYYY....",
+    "....YYYYYYYYYYYYYY....","....YYYYYYYYYYYYYY....","....YYYYYYYYYYYYYY....",
+    "....YYYYYYYYYYYYYY....","....YYYYYYYYYYYYYY....","....YYYYYYYYYYYYYY....",
+    "....YYYYYYYYYYYYYY....","....YYYYYYYYYYYYYY....","....YYYYYYYYYYYYYY....",
+  ]
+};
+const SPR_BOSS8 = {
+  scale: 4,
+  palette: { 'G':'#95a5a6','D':'#7f8c8d','K':'#000','R':'#e74c3c','Y':'#f1c40f','W':'#fff','B':'#3498db' },
+  pixels: [
+    "........GGGGGGGG........","......GGGGGGGGGGGG......",".....GGGGGGGGGGGGGG.....",
+    "....GGGGGGGGGGGGGGGG....","....GGRRRRRRRRRRRRGG....","....GGRKKRRRRKKRRGG.....",
+    "....GGRKKRRRRKKRRGG.....","....GGGGGGGGGGGGGGG.....","....GGGGGGGGGGGGGGG.....",
+    ".....GYYGGGGGGGGYYG.....","....GGGGGGGGGGGGGGGG....","...GGGGGGGGGGGGGGGGGG...",
+    "..GGGGGGGGGGGGGGGGGGGG..","..GDDDDDDDDDDDDDDDDDDG..","..GGGGGGGGGGGGGGGGGGGG..",
+    "..GGGGGGGGGGGGGGGGGGGG..","..GDDDDDDDDDDDDDDDDDDG..","..GGGGGGGGGGGGGGGGGGGG..",
+    "..GGGGGGGGGGGGGGGGGGGG..","...GGGGGGGGGGGGGGGGGG...","....GGGGGGGGGGGGGGGG....",
+    "....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....",
+    "....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....",
+    "....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....",
+    "....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....",
+    "....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....",
+    "....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....",
+    "....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....","....G.GGGGGGGGGGGG.G....",
+    "....DD.DDDDDDDDDDD.DD...","....DD.DDDDDDDDDDD.DD...",
+  ]
+};
+const SPR_BOSS9 = {
+  scale: 4,
+  palette: { 'W':'#ecf0f1','L':'#d5dbdb','K':'#000','P':'#9b59b6','B':'#bdc3c7','R':'#e74c3c' },
+  pixels: [
+    "......WWWWWWWWWW......","....WWWWWWWWWWWWWW....","...WWWWWWWWWWWWWWWW...",
+    "..WWWWWWWWWWWWWWWWWW..","..WWWWWWWWWWWWWWWWWW..",".WWWWWWWWWWWWWWWWWWWW.",
+    ".WWWWWKKKWWWWKKKWWWWW.",".WWWWWKKKWWWWKKKWWWWW.",".WWWWWKKKWWWWKKKWWWWW.",
+    ".WWWWWKKKWWWWKKKWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",
+    ".WWWWWWWKKKKKKWWWWWWW.",".WWWWWWWKKKKKKWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",
+    ".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",
+    ".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",
+    ".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",
+    ".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",
+    ".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",
+    ".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",
+    ".WWWWWWWWWWWWWWWWWWWW.",".WWWWWWWWWWWWWWWWWWWW.",".WBWBWBWBWBWBWBWBWBWW.",
+    ".BWBWBWBWBWBWBWBWBWBW.","..B..B..B..B..B..B..B.","..B...B...B...B...B...",
+    "...B.....B.....B......",
+  ]
+};
+const SPR_BOSS10 = {
+  scale: 4,
+  palette: { 'G':'#2ecc71','D':'#27ae60','K':'#000','W':'#fff','P':'#9b59b6','Y':'#f1c40f','R':'#e74c3c' },
+  pixels: [
+    ".......GGGGGGGG.......",".....GGGGGGGGGGGG.....","....GGGGGGGGGGGGGG....",
+    "...GGGGGGGGGGGGGGGG...","...GGGGGGGGGGGGGGGG...","..GGGGGGGGGGGGGGGGGG..",
+    "..GGGGWWWGGGGWWWGGGG..","..GGGGWKKWGGWKKWGGGG..","..GGGGWKKWGGWKKWGGGG..",
+    "..GGGGWWWGGGGWWWGGGG..","..GGGGGGGGGGGGGGGGGG..","..GGGGGGGGGGGGGGGGGG..",
+    "..GGGGGGGGGGGGGGGGGG..","..GGGGGGKKKKGGGGGGGG..","..GGGGGGKKKKGGGGGGGG..",
+    "..GGGGGGGGGGGGGGGGGG..","..GGGGGGGGGGGGGGGGGG..","...GGGGGGGGGGGGGGGG...",
+    "...GGGGGGGGGGGGGGGG...","....GGGGGGGGGGGGGG....","....GGGGGGGGGGGGGG....",
+    ".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",
+    ".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",
+    ".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",
+    ".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",
+    ".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",
+    ".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",
+    ".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",".....GGGGGGGGGGGG.....",
+    "....GGGGGGGGGGGGGG....","....GGGGGGGGGGGGGG....","....GGGGGGGGGGGGGG....",
+    "...GGGGGGGGGGGGGGGG...","..GGG..GGGGGGGG..GGG..","..GGG..GGGGGGGG..GGG..",
+    "..GGG..GGGGGGGG..GGG..","..GGG..GGGGGGGG..GGG..",
+  ]
+};
+const SPR_BOSS_FINAL = {
+  scale: 5,
+  palette: { 'R':'#e74c3c','D':'#a93226','Y':'#f1c40f','K':'#000','W':'#fff','P':'#9b59b6','M':'#7a0000','O':'#e67e22' },
+  pixels: [
+    "....Y..Y..Y..Y..Y..Y..Y....","....YY.YY.YY.YY.YY.YY.YY....",
+    "....YYYYYYYYYYYYYYYYYYYY....","....YYYYYYYYYYYYYYYYYYYY....",
+    "....RRRRRRRRRRRRRRRRRRRR....","...RRRRRRRRRRRRRRRRRRRRRR...",
+    "..RRRRRRRRRRRRRRRRRRRRRRRR..","..RRRRRRRRRRRRRRRRRRRRRRRR..",
+    ".RRRRRRRRRRRRRRRRRRRRRRRRRR.",".RRRRRRRRRRRRRRRRRRRRRRRRRR.",
+    ".RRRRRRRRRRRRRRRRRRRRRRRRRR.",".RRRRRRRRRRRRRRRRRRRRRRRRRR.",
+    ".RRRRRWWWRRRRRRRRRRWWWRRRRR.",".RRRRWWWWWRRRRRRRRWWWWWRRRR.",
+    ".RRRWWKKWWWRRRRRRWWKKWWWRRR.",".RRRWWKKWWWRRRRRRWWKKWWWRRR.",
+    ".RRRWWWWWWWRRRRRRWWWWWWWRRR.",".RRRRWWWWWRRRRRRRRWWWWWRRRR.",
+    ".RRRRRWWWRRRRRRRRRRWWWRRRRR.",".RRRRRRRRRRRRRRRRRRRRRRRRRR.",
+    ".RRRRRRRRRRRRRRRRRRRRRRRRRR.",".RRRRRRRRRRRRRRRRRRRRRRRRRR.",
+    ".RRRRRRRKKKKKKKKKKKKRRRRRRR.",".RRRRRRKKWWWWWWWWWWKKRRRRRR.",
+    ".RRRRRKKWWWWWWWWWWWWKKRRRRR.",".RRRRKKWWWWWWWWWWWWWWKKRRRR.",
+    ".RRRKKWWKKWWWWKKWWWWKKWWKKR.",".RRRKKWWKKWWWWKKWWWWKKWWKKR.",
+    ".RRRKKWWKKWWWWKKWWWWKKWWKKR.",".RRRKKWWKKWWWWKKWWWWKKWWKKR.",
+    ".RRRKKWWKKWWWWKKWWWWKKWWKKR.",".RRRKKWWKKWWWWKKWWWWKKWWKKR.",
+    ".RRRRKKWWWWWWWWWWWWWWKKRRRR.",".RRRRRKKWWWWWWWWWWWWKKRRRRR.",
+    ".RRRRRRKKWWWWWWWWWWKKRRRRRR.",".RRRRRRRKKKKKKKKKKKKRRRRRRR.",
+    ".RRRRRRRRRRRRRRRRRRRRRRRRRR.",".RRRRRRRRRRRRRRRRRRRRRRRRRR.",
+    ".RRRRRRRRRRRRRRRRRRRRRRRRRR.","..RRRRRRRRRRRRRRRRRRRRRRRR..",
+    "..RRRRRRRRRRRRRRRRRRRRRRRR..","...RRRRRRRRRRRRRRRRRRRRRR...",
+    "...RRRRRRRRRRRRRRRRRRRRRR...","....RRRRRRRRRRRRRRRRRRRR....",
+    "....DDRRRRRRRRRRRRRRRRDD....","....DDDRRRRRRRRRRRRRRDDD....",
+    "...DDDDDRRRRRRRRRRRRDDDDD...","...DDDDDDDDDDDDDDDDDDDDDD...",
+    "..DDDDDDDDDDDDDDDDDDDDDDDD..","..DDDDDDDDDDDDDDDDDDDDDDDD..",
+    "..DDDD..DDDDDDDDDDDD..DDDD..","..DDDD..DDDDDDDDDDDD..DDDD..",
+    "..DDDD..DDDDDDDDDDDD..DDDD..","..DDDD..DDDDDDDDDDDD..DDDD..",
+    "..DDDD..DDDDDDDDDDDD..DDDD..","..DDDD..DDDDDDDDDDDD..DDDD..",
+    "..DDDD..DDDDDDDDDDDD..DDDD..","..DDDD..DDDDDDDDDDDD..DDDD..",
+    "..DDDD..DDDDDDDDDDDD..DDDD..","..DDDD..DDDDDDDDDDDD..DDDD..",
+    "..DDDD..DDDDDDDDDDDD..DDDD..","..DDDD..DDDDDDDDDDDD..DDDD..",
+    "..DDDD..DDDDDDDDDDDD..DDDD..","..DDDD..DDDDDDDDDDDD..DDDD..",
+    "..DDDD..DDDDDDDDDDDD..DDDD..","..DDDD..DDDDDDDDDDDD..DDDD..",
+  ]
+};
+
+// ============ NIVEAUX ============
+const LEVEL_ENEMIES = {
+  1: ['fish','penguin','ufo'],
+  2: ['crab','jelly','rock'],
+  3: ['monkey','bird','bee'],
+  4: ['polar','penguin','ice'],
+  5: ['demon','bat','eye'],
+  6: ['shark','octopus','eel'],
+  7: ['scarab','vulture','sandworm'],
+  8: ['robot','gear','drone'],
+  9: ['ghost','skeleton','reaper'],
+  10: ['alien','ufo_purple','comet'],
+};
+const LEVELS = {
+  1: { name:'ESPACE', bgTop:'#0a0a2a', bgBot:'#1a0a2a', starColor:'#ffffff', boss:'Poulpo le Rouge', bossSpr: SPR_BOSS1 },
+  2: { name:'LAVE', bgTop:'#3a0a0a', bgBot:'#1a0505', starColor:'#ff8800', boss:'Kraken Doré', bossSpr: SPR_BOSS2 },
+  3: { name:'JUNGLE', bgTop:'#0a2a0a', bgBot:'#051505', starColor:'#88ff88', boss:'Plante Carnivore', bossSpr: SPR_BOSS3 },
+  4: { name:'GLACE', bgTop:'#1a2a3a', bgBot:'#0a1520', starColor:'#aaddff', boss:'Bonhomme de Neige', bossSpr: SPR_BOSS4 },
+  5: { name:'ENFER', bgTop:'#2a0a0a', bgBot:'#150505', starColor:'#ff4444', boss:'Roi Démon', bossSpr: SPR_BOSS5 },
+  6: { name:'OCÉAN', bgTop:'#0a1a3a', bgBot:'#051020', starColor:'#88ccff', boss:'Requin Mutant', bossSpr: SPR_BOSS6 },
+  7: { name:'DÉSERT', bgTop:'#3a2a0a', bgBot:'#1a1505', starColor:'#ffdd88', boss:'Sphinx', bossSpr: SPR_BOSS7 },
+  8: { name:'USINE', bgTop:'#2a2a2a', bgBot:'#151515', starColor:'#aaaaaa', boss:'Robot Géant', bossSpr: SPR_BOSS8 },
+  9: { name:'CIMETIÈRE', bgTop:'#1a0a2a', bgBot:'#0a0515', starColor:'#aa88ff', boss:'Fantôme', bossSpr: SPR_BOSS9 },
+  10: { name:'COSMOS', bgTop:'#2a0a3a', bgBot:'#1a0525', starColor:'#ff88cc', boss:'Extraterrestre', bossSpr: SPR_BOSS10 },
+  final: { name:'ROYAUME POULPO', bgTop:'#3a1a0a', bgBot:'#1a0a05', starColor:'#ffcc88', boss:'Roi Poulpo', bossSpr: SPR_BOSS_FINAL },
+};
+const MAX_LEVEL = 10;
+
+// ============ OPTIONS ============
+const options = { music:true, sfx:true, lives:3 };
+try {
+  const s = localStorage.getItem('poulpo_options');
+  if (s) {
+    const parsed = JSON.parse(s);
+    options.music = parsed.music !== undefined ? parsed.music : true;
+    options.sfx = parsed.sfx !== undefined ? parsed.sfx : true;
+    options.lives = parsed.lives || 3;
+  }
+} catch(e) {}
+function saveOptions() { try { localStorage.setItem('poulpo_options', JSON.stringify(options)); } catch(e) {} }
+let highScore = 0;
+try { highScore = parseInt(localStorage.getItem('poulpo_highscore') || '0'); } catch(e) {}
+
+// ============ AUDIO ============
+let audioCtx = null, musicTimer = null;
+function initAudio() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+function playNote(freq, dur, type='square', vol=0.08) {
+  if (!audioCtx || !options.sfx) return;
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(); o.stop(audioCtx.currentTime + dur);
+}
+function playMusicNote(freq, dur, type='square', vol=0.05) {
+  if (!audioCtx || !options.music) return;
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(); o.stop(audioCtx.currentTime + dur);
+}
+const MELODIES = {
+  1: [523,587,659,784,659,587,523,0,523,587,659,784,880,784,659,0,659,784,880,1047,880,784,659,0,523,659,784,659,523,0,0,0],
+  2: [392,440,494,587,494,440,392,0,392,440,494,587,659,587,494,0,494,587,659,784,659,587,494,0,392,494,587,494,392,0,0,0],
+  3: [440,494,523,659,523,494,440,0,440,494,523,659,698,659,523,0,523,659,698,880,698,659,523,0,440,523,659,523,440,0,0,0],
+  4: [587,622,659,740,659,622,587,0,587,622,659,740,784,740,659,0,659,740,784,880,784,740,659,0,587,659,740,659,587,0,0,0],
+  5: [261,294,329,392,329,294,261,0,261,294,329,392,440,392,329,0,329,392,440,523,440,392,329,0,261,329,392,329,261,0,0,0],
+  6: [330,392,440,494,440,392,330,0,330,392,440,494,523,494,440,0,440,494,523,587,523,494,440,0,330,440,494,440,330,0,0,0],
+  7: [350,392,440,466,440,392,350,0,350,392,440,466,523,466,440,0,440,466,523,554,523,466,440,0,350,440,466,440,350,0,0,0],
+  8: [220,262,294,330,294,262,220,0,220,262,294,330,349,330,294,0,294,330,349,392,349,330,294,0,220,294,330,294,220,0,0,0],
+  9: [247,294,330,370,330,294,247,0,247,294,330,370,415,370,330,0,330,370,415,466,415,370,330,0,247,330,370,330,247,0,0,0],
+  10: [277,330,370,415,370,330,277,0,277,330,370,415,466,415,370,0,370,415,466,554,466,415,370,0,277,370,415,370,277,0,0,0],
+  final: [196,233,262,294,262,233,196,0,196,233,262,294,311,294,262,0,262,294,311,349,311,294,262,0,196,262,294,262,196,0,0,0],
+};
+let melodyIdx = 0, currentMusicKey = 1;
+function startMusic() {
+  const key = level > MAX_LEVEL ? 'final' : Math.min(level, 10);
+  if (musicTimer && currentMusicKey === key) return;
+  if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
+  currentMusicKey = key;
+  melodyIdx = 0;
+  musicTimer = setInterval(() => {
+    if (gameState !== 'playing' && gameState !== 'paused') return;
+    const mel = MELODIES[currentMusicKey] || MELODIES[1];
+    const n = mel[melodyIdx % mel.length];
+    if (n > 0) playMusicNote(n, 0.18, 'square', 0.05);
+    if (melodyIdx % 4 === 0) playMusicNote(131, 0.3, 'triangle', 0.06);
+    melodyIdx++;
+  }, 180);
+}
+function stopMusic() { if (musicTimer) { clearInterval(musicTimer); musicTimer = null; } currentMusicKey = null; }
+
+function playVictoryJingle() {
+  if (!audioCtx || !options.music) return;
+  const notes = [
+    {f:523, t:0,    d:0.15}, {f:659, t:150,  d:0.15}, {f:784, t:300,  d:0.15},
+    {f:1047,t:450,  d:0.4},  {f:880, t:900,  d:0.15}, {f:1047,t:1050, d:0.15},
+    {f:1319,t:1200, d:0.5},  {f:1047,t:1700, d:0.15}, {f:1319,t:1850, d:0.15},
+    {f:1568,t:2000, d:0.6},  {f:1319,t:2650, d:0.2},  {f:1568,t:2850, d:0.2},
+    {f:2093,t:3050, d:1.2},  {f:1568,t:4400, d:0.3},  {f:2093,t:4700, d:1.0}
+  ];
+  notes.forEach(n => {
+    setTimeout(() => {
+      if (!audioCtx || !options.music) return;
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'square'; o.frequency.value = n.f;
+      g.gain.setValueAtTime(0.08, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + n.d);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(); o.stop(audioCtx.currentTime + n.d);
+      const o2 = audioCtx.createOscillator(), g2 = audioCtx.createGain();
+      o2.type = 'triangle'; o2.frequency.value = n.f / 2;
+      g2.gain.setValueAtTime(0.05, audioCtx.currentTime);
+      g2.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + n.d);
+      o2.connect(g2); g2.connect(audioCtx.destination);
+      o2.start(); o2.stop(audioCtx.currentTime + n.d);
+    }, n.t);
+  });
+}
+
+// ============ DIFFICULTY ============
+const DIFF = {
+  easy:   { enemyRate:1.2, enemyShoot:1.5, bossHp:40, enemySpeed:0.8 },
+  normal: { enemyRate:1.0, enemyShoot:1.0, bossHp:60, enemySpeed:1.0 },
+  hard:   { enemyRate:0.7, enemyShoot:0.6, bossHp:90, enemySpeed:1.3 }
+};
+function getEnemyParams() {
+  if (options.lives >= 5) return DIFF.easy;
+  if (options.lives <= 2) return DIFF.hard;
+  return DIFF.normal;
+}
+
+// ============ STATE ============
+let gameState = 'title';
+let score = 0, lives = 3, level = 1;
+let menuSelection = 0, optionSelection = 0;
+const menuItems = ['JOUER', 'OPTIONS', 'CRÉDITS'];
+const optionItems = ['MUSIQUE', 'EFFETS SONORES', 'VIES', 'RETOUR'];
+let endingScene = 0;
+let endingTimer = 0;
+let endingSceneTime = 0;
+
+// ============ INPUT ============
+const keys = {}; let justPressed = {};
+window.addEventListener('keydown', e => {
+  if ([' ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Escape'].includes(e.key)) e.preventDefault();
+  if (!keys[e.key]) justPressed[e.key] = true;
+  keys[e.key] = true;
+  if (!audioCtx) { initAudio(); startMusic(); }
+});
+window.addEventListener('keyup', e => keys[e.key] = false);
+function press(k) { const v = justPressed[k]; justPressed[k] = false; return v; }
+function clearJustPressed() { justPressed = {}; }
+
+// ============ TOUCH CONTROLS ============
+const touchState = { joyX: 0, joyY: 0, fire: false, joyId: null, fireId: null, joyOriginX: 0, joyOriginY: 0, joyX_canvas: 0, joyY_canvas: 0 };
+function screenToCanvas(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  return { x: (clientX - rect.left) * (W / rect.width), y: (clientY - rect.top) * (H / rect.height) };
+}
+function handleTouchStart(e) {
+  e.preventDefault();
+  if (!audioCtx) { initAudio(); startMusic(); }
+
+  // --- Écran ENDING sur mobile ---
+  if (gameState === 'ending' && isTouch) {
+    for (const t of e.changedTouches) {
+      const c = screenToCanvas(t.clientX, t.clientY);
+      if (endingScene < 5) {
+        endingScene++;
+        endingSceneTime = 0;
+        playNote(660, 0.1, 'square', 0.08);
+        clearJustPressed();
+        return;
+      } else {
+        const btnW = 200, btnH = 50;
+        const b1x = W/2 - btnW/2, b1y = 240;
+        const b2y = b1y + btnH + 15;
+        if (c.x >= b1x && c.x <= b1x + btnW && c.y >= b1y && c.y <= b1y + btnH) {
+          resetGame(); clearJustPressed(); return;
+        }
+        if (c.x >= b1x && c.x <= b1x + btnW && c.y >= b2y && c.y <= b2y + btnH) {
+          gameState = 'title'; stopMusic(); clearJustPressed(); return;
+        }
+      }
+    }
+    return;
+  }
+
+  // --- Écran TITLE sur mobile ---
+  if (gameState === 'title' && isTouch) {
+    gameState = 'menu';
+    menuSelection = 0;
+    playNote(660, 0.1, 'square', 0.08);
+    clearJustPressed();
+    return;
+  }
+
+  // --- Écran MENU sur mobile ---
+  if (gameState === 'menu' && isTouch) {
+    for (const t of e.changedTouches) {
+      const c = screenToCanvas(t.clientX, t.clientY);
+      for (let i=0; i<menuItems.length; i++) {
+        const y = 140 + i*50;
+        if (Math.abs(c.x - W/2) < 150 && Math.abs(c.y - y) < 25) {
+          menuSelection = i;
+          if (i === 0) resetGame();
+          else if (i === 1) { gameState = 'options'; optionSelection = 0; }
+          else if (i === 2) gameState = 'credits';
+          playNote(880, 0.1, 'square', 0.08);
+          clearJustPressed();
+          return;
+        }
+      }
+    }
+    return;
+  }
+
+  // --- Écran OPTIONS sur mobile ---
+  if (gameState === 'options' && isTouch) {
+    for (const t of e.changedTouches) {
+      const c = screenToCanvas(t.clientX, t.clientY);
+      for (let i=0; i<optionItems.length; i++) {
+        const y = 120 + i*45;
+        if (Math.abs(c.x - W/2) < 150 && Math.abs(c.y - y) < 22) {
+          optionSelection = i;
+          if (i === 0) options.music = !options.music;
+          else if (i === 1) options.sfx = !options.sfx;
+          else if (i === 2) {
+            const livesArr = [2, 3, 5, 7];
+            let idx = livesArr.indexOf(options.lives);
+            if (idx < 0) idx = 1;
+            options.lives = livesArr[(idx + 1) % livesArr.length];
+          } else if (i === 3) {
+            gameState = 'menu';
+          }
+          saveOptions();
+          playNote(660, 0.1, 'square', 0.08);
+          clearJustPressed();
+          return;
+        }
+      }
+    }
+    return;
+  }
+
+  // --- Écran CREDITS sur mobile ---
+  if (gameState === 'credits' && isTouch) {
+    gameState = 'menu';
+    clearJustPressed();
+    return;
+  }
+
+  // --- Écran PAUSE sur mobile ---
+  if (gameState === 'paused' && isTouch) {
+    for (const t of e.changedTouches) {
+      const c = screenToCanvas(t.clientX, t.clientY);
+      const btnW = 200, btnH = 50;
+      const b1x = W/2 - btnW/2;
+      const b1y = H/2 - 20;
+      const b2y = H/2 + 50;
+      if (c.x >= b1x && c.x <= b1x + btnW && c.y >= b1y && c.y <= b1y + btnH) {
+        gameState = 'playing'; clearJustPressed(); return;
+      }
+      if (c.x >= b1x && c.x <= b1x + btnW && c.y >= b2y && c.y <= b2y + btnH) {
+        gameState = 'title'; stopMusic(); clearJustPressed(); return;
+      }
+    }
+    return;
+  }
+
+  // --- Écran GAME OVER sur mobile ---
+  if (gameState === 'gameover' && isTouch) {
+    for (const t of e.changedTouches) {
+      const c = screenToCanvas(t.clientX, t.clientY);
+      const btnW = 200, btnH = 50;
+      const b1x = W/2 - btnW/2;
+      const b1y = H/2 + 40;
+      const b2y = b1y + btnH + 10;
+      if (c.x >= b1x && c.x <= b1x + btnW && c.y >= b1y && c.y <= b1y + btnH) {
+        resetGame(); clearJustPressed(); return;
+      }
+      if (c.x >= b1x && c.x <= b1x + btnW && c.y >= b2y && c.y <= b2y + btnH) {
+        gameState = 'title'; stopMusic(); clearJustPressed(); return;
+      }
+    }
+    return;
+  }
+
+  // --- Écran VICTOIRE sur mobile ---
+  if (gameState === 'win' && isTouch) {
+    for (const t of e.changedTouches) {
+      const c = screenToCanvas(t.clientX, t.clientY);
+      const btnW = 200, btnH = 50;
+      const b1x = W/2 - btnW/2;
+      const b1y = H/2 + 90;
+      const b2y = b1y + btnH + 10;
+      if (c.x >= b1x && c.x <= b1x + btnW && c.y >= b1y && c.y <= b1y + btnH) {
+        resetGame(); clearJustPressed(); return;
+      }
+      if (c.x >= b1x && c.x <= b1x + btnW && c.y >= b2y && c.y <= b2y + btnH) {
+        gameState = 'title'; stopMusic(); clearJustPressed(); return;
+      }
+    }
+    return;
+  }
+
+  // --- En jeu : joystick + fire ---
+  for (const t of e.changedTouches) {
+    const c = screenToCanvas(t.clientX, t.clientY);
+    if (gameState === 'playing') {
+      if (Math.abs(c.x - (W-30)) < 25 && Math.abs(c.y - 30) < 25) {
+        gameState = 'paused'; clearJustPressed(); return;
+      }
+      if (c.x < W * 0.4 && touchState.joyId === null) {
+        touchState.joyId = t.identifier;
+        touchState.joyOriginX = c.x; touchState.joyOriginY = c.y;
+        touchState.joyX_canvas = c.x; touchState.joyY_canvas = c.y;
+      } else if (c.x > W * 0.6 && touchState.fireId === null) {
+        touchState.fireId = t.identifier; touchState.fire = true;
+      }
+    }
+  }
+}
+function handleTouchMove(e) {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (t.identifier === touchState.joyId) {
+      const c = screenToCanvas(t.clientX, t.clientY);
+      touchState.joyX_canvas = c.x; touchState.joyY_canvas = c.y;
+      let dx = c.x - touchState.joyOriginX, dy = c.y - touchState.joyOriginY;
+      const max = 50, d = Math.hypot(dx, dy);
+      if (d > max) { dx = dx/d * max; dy = dy/d * max; }
+      touchState.joyX = dx / max; touchState.joyY = dy / max;
+    }
+  }
+}
+function handleTouchEnd(e) {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (t.identifier === touchState.joyId) { touchState.joyId = null; touchState.joyX = 0; touchState.joyY = 0; }
+    if (t.identifier === touchState.fireId) { touchState.fireId = null; touchState.fire = false; }
+  }
+}
+if (isTouch) {
+  canvas.addEventListener('touchstart', handleTouchStart, {passive:false});
+  canvas.addEventListener('touchmove', handleTouchMove, {passive:false});
+  canvas.addEventListener('touchend', handleTouchEnd, {passive:false});
+  canvas.addEventListener('touchcancel', handleTouchEnd, {passive:false});
+}
+
+// ============ GAME OBJECTS ============
+const player = { x:80, y:H/2, w:40, h:36, speed:3.2, cooldown:0, fireRate:12, invincible:0, bullets:[], power:1, weapon:'normal', invisTimer:0, orbitAngle:0, laserTimer:0 };
+let enemies = [], enemyBullets = [], powerups = [], particles = [], stars = [];
+let boss = null, spawnTimer = 0, levelTimer = 0;
+let transitionTimer = 0, transitionLevel = 1;
+let victoryTimer = 0, flyTimer = 0, flyX = -80, flyY = 0;
+for (let i=0; i<80; i++) stars.push({x:Math.random()*W, y:Math.random()*H, s:Math.random()*2+0.5, sp:Math.random()*2+0.5});
+let menuPenguins = [];
+for (let i=0; i<5; i++) menuPenguins.push({x:Math.random()*W, y:80+Math.random()*200, vx:0.5+Math.random()*1.5, wobble:Math.random()*6});
+
+function resetGame() {
+  score = 0; lives = options.lives; level = 1;
+  player.x = 80; player.y = H/2; player.bullets = []; player.power = 1;
+  player.weapon = 'normal'; player.invincible = 60; player.invisTimer = 0;
+  player.laserTimer = 0; player.orbitAngle = 0;
+  enemies = []; enemyBullets = []; powerups = []; particles = []; boss = null;
+  spawnTimer = 0; levelTimer = 0;
+  gameState = 'playing'; startMusic();
+}
+
+function startEnding() {
+  endingScene = 0;
+  endingTimer = 0;
+  endingSceneTime = 0;
+  gameState = 'ending';
+  stopMusic();
+}
+
+function spawnEnemy() {
+  const d = getEnemyParams();
+  const lvl = Math.min(level, MAX_LEVEL);
+  const types = LEVEL_ENEMIES[lvl];
+  const t = types[Math.floor(Math.random()*types.length)];
+  const y = 40 + Math.random()*(H-80);
+  const e = {
+    x: W+30, y, type: t, w: 36, h: 32, hp: 1,
+    vx: (-2 - Math.random()*1.5) * d.enemySpeed - level*0.15,
+    vy: (Math.random()-0.5)*1.2,
+    shootTimer: (60 + Math.random()*120) * d.enemyShoot,
+    wobble: Math.random()*Math.PI*2
+  };
+  if (['ufo','crab','polar','demon','shark','robot','reaper','alien','ufo_purple'].includes(t)) { e.hp = 2; e.w = 40; e.h = 32; }
+  if (['rock','ice','gear'].includes(t)) { e.hp = 3; e.w = 38; e.h = 34; e.vx *= 0.7; }
+  if (t === 'eye') { e.hp = 2; e.w = 42; e.h = 34; }
+  if (t === 'jelly') { e.vy = (Math.random()-0.5)*2; }
+  enemies.push(e);
+}
+
+function spawnBoss() {
+  const d = getEnemyParams();
+  let lvlData, hp, isFinal = false, bossLevel = 1;
+  if (level > MAX_LEVEL) {
+    lvlData = LEVELS.final; hp = d.bossHp * 3; isFinal = true; bossLevel = 11;
+  } else {
+    lvlData = LEVELS[level]; hp = d.bossHp + (level-1)*15; bossLevel = level;
+  }
+  boss = {
+    x: W+180, y: H/2, w:180, h:180, hp: hp, maxHp: hp,
+    vx:-1.5, shootTimer:40, wobble:0, entering:true,
+    spr: lvlData.bossSpr, name: lvlData.boss, level: bossLevel,
+    spiral: 0, isFinal: isFinal, phase: 1
+  };
+}
+
+// ============ POWER-UP DROP ============
+function dropPowerup(x, y, forcedType) {
+  let type = forcedType;
+  if (!type) {
+    const r = Math.random();
+    if (r < 0.45) type = 'P';
+    else if (r < 0.70) type = 'L';
+    else if (r < 0.90) type = 'I';
+    else type = 'H';
+  }
+  powerups.push({x, y, w:24, h:24, type: type, vy:0, vx:-2});
+}
+
+// ============ DRAW SPRITES ============
+function drawPlayerSprite() {
+  ctx.save();
+  if (player.invisTimer > 0) {
+    ctx.globalAlpha = 0.35 + Math.sin(Date.now()/100)*0.15;
+    const auraR = 40 + Math.sin(Date.now()/150)*4;
+    ctx.strokeStyle = 'rgba(155,89,182,0.5)';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(player.x, player.y, auraR, 0, Math.PI*2); ctx.stroke();
+  } else if (player.invincible > 0 && Math.floor(player.invincible/4)%2 === 0) {
+    ctx.restore(); return;
+  }
+  drawSprite(SPR_PLAYER, player.x, player.y, 1);
+  if (player.weapon !== 'laser') {
+    ctx.fillStyle = Math.random() > 0.5 ? '#ff6b00' : '#ffcc00';
+    ctx.beginPath();
+    ctx.moveTo(player.x + 22, player.y + 4);
+    ctx.lineTo(player.x + 30 + Math.random()*10, player.y - 2 + Math.random()*12);
+    ctx.lineTo(player.x + 22, player.y + 10);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ffff00';
+    ctx.beginPath();
+    ctx.moveTo(player.x + 22, player.y + 6);
+    ctx.lineTo(player.x + 26 + Math.random()*6, player.y + 2 + Math.random()*6);
+    ctx.lineTo(player.x + 22, player.y + 8);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+  if (player.weapon === 'laser') {
+    const secLeft = Math.ceil(player.laserTimer / 60);
+    const lowTime = secLeft <= 3;
+    const blink = lowTime && Math.floor(Date.now()/150) % 2 === 0;
+    for (let i=0; i<3; i++) {
+      const a = player.orbitAngle + i * Math.PI*2/3;
+      const ox = player.x + Math.cos(a) * 38;
+      const oy = player.y + Math.sin(a) * 38;
+      const col = lowTime ? (blink ? '#ff4444' : '#3498db') : '#3498db';
+      const colLight = lowTime ? (blink ? '#ffaaaa' : '#a8d8ff') : '#a8d8ff';
+      ctx.fillStyle = lowTime ? 'rgba(255,100,100,0.3)' : 'rgba(100,180,255,0.3)';
+      ctx.beginPath(); ctx.arc(ox, oy, 12, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(ox, oy, 6, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = colLight;
+      ctx.beginPath(); ctx.arc(ox, oy, 3, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(ox-1, oy-1, 1.5, 0, Math.PI*2); ctx.fill();
+    }
+  }
+}
+function drawEnemySprite(e) {
+  const spr = ENEMY_SPRITES[e.type];
+  if (!spr) return;
+  ctx.save();
+  ctx.translate(e.x, e.y);
+  const wob = Math.sin(e.wobble*3)*2;
+  ctx.translate(0, wob);
+  drawSprite(spr, 0, 0, 1);
+  ctx.restore();
+}
+function drawBossSprite() {
+  if (!boss) return;
+  const b = boss;
+  const wob = Math.sin(b.wobble)*6;
+  if (b.level === 1) {
+    ctx.fillStyle = '#a93226';
+    for (let i=-3; i<=3; i++) {
+      const tx = b.x + i*18, ty = b.y + 55 + Math.sin(b.wobble + i*0.8)*8;
+      ctx.beginPath(); ctx.ellipse(tx, ty, 7, 18, 0, 0, Math.PI*2); ctx.fill();
+    }
+  } else if (b.level === 2) {
+    ctx.fillStyle = '#d68910';
+    for (let i=-3; i<=3; i++) {
+      const tx = b.x + i*18, ty = b.y + 55 + Math.sin(b.wobble + i*0.8)*12;
+      ctx.beginPath(); ctx.ellipse(tx, ty, 8, 22, 0.2, 0, Math.PI*2); ctx.fill();
+    }
+  } else if (b.isFinal) {
+    ctx.globalAlpha = 0.3 + Math.sin(b.wobble*3)*0.15;
+    ctx.fillStyle = '#f1c40f';
+    ctx.beginPath(); ctx.arc(b.x, b.y, 130, 0, Math.PI*2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  drawSprite(b.spr, b.x, b.y + wob, 1);
+}
+
+// ============ UPDATE ============
+function update() {
+  if (gameState !== 'playing') return;
+  for (const s of stars) { s.x -= s.sp; if (s.x < 0) { s.x = W; s.y = Math.random()*H; } }
+  if (press('Escape') || press('p') || press('P')) { gameState = 'paused'; clearJustPressed(); return; }
+
+  if (keys['ArrowLeft']) player.x -= player.speed;
+  if (keys['ArrowRight']) player.x += player.speed;
+  if (keys['ArrowUp']) player.y -= player.speed;
+  if (keys['ArrowDown']) player.y += player.speed;
+  if (touchState.joyId !== null) {
+    let jx = touchState.joyX, jy = touchState.joyY;
+    const deadzone = 0.15;
+    if (Math.abs(jx) < deadzone) jx = 0;
+    if (Math.abs(jy) < deadzone) jy = 0;
+    const ease = (v) => Math.sign(v) * Math.pow(Math.abs(v), 1.5);
+    player.x += ease(jx) * player.speed * 0.8;
+    player.y += ease(jy) * player.speed * 0.8;
+  }
+  player.x = Math.max(30, Math.min(W-30, player.x));
+  player.y = Math.max(30, Math.min(H-30, player.y));
+  if (player.invincible > 0) player.invincible--;
+  if (player.invisTimer > 0) player.invisTimer--;
+  if (player.weapon === 'laser') {
+    player.laserTimer--;
+    if (player.laserTimer <= 0) {
+      player.weapon = 'normal';
+      player.laserTimer = 0;
+      playNote(440, 0.15, 'triangle', 0.08);
+    }
+  }
+  player.orbitAngle += 0.08;
+
+  if (player.cooldown > 0) player.cooldown--;
+  const firing = keys[' '] || touchState.fire;
+  if (firing && player.cooldown === 0) {
+    player.cooldown = player.fireRate;
+    if (player.weapon === 'laser') {
+      for (let i=0; i<3; i++) {
+        const a = player.orbitAngle + i * Math.PI*2/3;
+        const ox = player.x + Math.cos(a) * 38;
+        const oy = player.y + Math.sin(a) * 38;
+        player.bullets.push({x:ox, y:oy-3, vx:12, vy:0, w:60, h:6, laser:true, color:'#4aafff'});
+      }
+      playNote(1320, 0.08, 'sawtooth', 0.05);
+    } else {
+      if (player.power === 1) player.bullets.push({x:player.x+25, y:player.y+2, vx:8, vy:0, w:12, h:4});
+      else if (player.power === 2) {
+        player.bullets.push({x:player.x+25, y:player.y-4, vx:8, vy:0, w:12, h:4});
+        player.bullets.push({x:player.x+25, y:player.y+8, vx:8, vy:0, w:12, h:4});
+      } else {
+        player.bullets.push({x:player.x+25, y:player.y+2, vx:8, vy:0, w:12, h:4});
+        player.bullets.push({x:player.x+20, y:player.y-6, vx:7, vy:-2, w:12, h:4});
+        player.bullets.push({x:player.x+20, y:player.y+10, vx:7, vy:2, w:12, h:4});
+      }
+      playNote(880, 0.05, 'square', 0.04);
+    }
+  }
+
+  for (let i=player.bullets.length-1; i>=0; i--) {
+    const b = player.bullets[i]; b.x += b.vx; b.y += b.vy;
+    if (b.x > W+80 || b.y < -40 || b.y > H+40) player.bullets.splice(i,1);
+  }
+  for (let i=enemyBullets.length-1; i>=0; i--) {
+    const b = enemyBullets[i]; b.x += b.vx; b.y += b.vy;
+    if (b.x < -20 || b.x > W+20 || b.y < -20 || b.y > H+20) enemyBullets.splice(i,1);
+  }
+
+  const d = getEnemyParams();
+  if (!boss) {
+    spawnTimer--;
+    if (spawnTimer <= 0) {
+      const count = Math.min(4, 1 + Math.floor(level/2));
+      for (let k=0; k<count; k++) spawnEnemy();
+      spawnTimer = Math.max(18, (70 - level*5) * d.enemyRate);
+    }
+    levelTimer++;
+    const bossTime = Math.max(500, 1200 - (level-1)*60);
+    if (levelTimer > bossTime) spawnBoss();
+  }
+
+  for (let i=enemies.length-1; i>=0; i--) {
+    const e = enemies[i];
+    e.x += e.vx; e.y += e.vy; e.wobble += 0.1;
+    if (e.y < 20 || e.y > H-20) e.vy *= -1;
+    e.shootTimer--;
+    if (e.shootTimer <= 0 && e.x < W-40) {
+      e.shootTimer = (120 + Math.random()*120) * d.enemyShoot;
+      const dx = player.x - e.x, dy = player.y - e.y, dist = Math.hypot(dx, dy);
+      enemyBullets.push({x:e.x, y:e.y, vx: dx/dist*3, vy: dy/dist*3, w:8, h:8});
+    }
+    for (let j=player.bullets.length-1; j>=0; j--) {
+      const b = player.bullets[j];
+      const bw = b.w/2, bh = b.h/2;
+      if (Math.abs(b.x - e.x) < e.w/2 + bw && Math.abs(b.y - e.y) < e.h/2 + bh) {
+        const dmg = b.laser ? 3 : 1;
+        e.hp -= dmg; player.bullets.splice(j,1);
+        spawnParticles(e.x, e.y, '#ffaa00', 5);
+        if (e.hp <= 0) {
+          score += 100 * level;
+          spawnParticles(e.x, e.y, '#ff4444', 12);
+          playNote(220, 0.1, 'sawtooth', 0.06);
+          if (Math.random() < 0.08) dropPowerup(e.x, e.y);
+          enemies.splice(i,1);
+        }
+        break;
+      }
+    }
+    if (e.x < -40) enemies.splice(i,1);
+    if (player.invincible === 0 && player.invisTimer === 0 && Math.abs(e.x - player.x) < (e.w+player.w)/2 && Math.abs(e.y - player.y) < (e.h+player.h)/2) {
+      hitPlayer(); enemies.splice(i,1);
+    }
+  }
+
+  // ----- BOSS -----
+  if (boss) {
+    boss.wobble += 0.08;
+    if (boss.isFinal && boss.phase === 1 && boss.hp < boss.maxHp/2) {
+      boss.phase = 2;
+      playNote(196, 0.5, 'sawtooth', 0.12);
+      setTimeout(()=>playNote(147, 0.5, 'sawtooth', 0.12), 200);
+    }
+    if (boss.entering) {
+      boss.x += boss.vx;
+      if (boss.x <= W - 130) boss.entering = false;
+    } else {
+      boss.y += Math.sin(boss.wobble)*1.5;
+      boss.y = Math.max(100, Math.min(H-100, boss.y));
+      boss.shootTimer--;
+      if (boss.shootTimer <= 0) {
+        boss.shootTimer = Math.max(12, 30 - boss.level*2);
+        const lvl = boss.isFinal ? 11 : boss.level;
+        if (lvl === 1) {
+          const n = 5;
+          for (let k=0; k<n; k++) {
+            const ang = Math.PI + (k-(n-1)/2)*0.25;
+            enemyBullets.push({x:boss.x-40, y:boss.y, vx:Math.cos(ang)*3.5, vy:Math.sin(ang)*3.5, w:10, h:10, color:'#ff00ff'});
+          }
+        } else if (lvl === 2) {
+          for (let k=0; k<3; k++) {
+            const ang = Math.PI + (k-1)*0.4;
+            enemyBullets.push({x:boss.x-40, y:boss.y, vx:Math.cos(ang)*5, vy:Math.sin(ang)*5, w:10, h:10, color:'#f1c40f'});
+          }
+        } else if (lvl === 3) {
+          for (let k=0; k<4; k++) {
+            const off = (k-1.5)*30;
+            enemyBullets.push({x:boss.x-40+off, y:boss.y, vx:-3, vy:(k-1.5)*1.5, w:10, h:10, color:'#27ae60'});
+          }
+        } else if (lvl === 4) {
+          for (let k=0; k<4; k++) {
+            const ang = Math.PI + (k-1.5)*0.35;
+            enemyBullets.push({x:boss.x-40, y:boss.y, vx:Math.cos(ang)*4, vy:Math.sin(ang)*4, w:10, h:10, color:'#a8d8ff'});
+          }
+        } else if (lvl === 5) {
+          boss.spiral += 0.4;
+          for (let k=0; k<6; k++) {
+            const ang = boss.spiral + k*Math.PI/3;
+            enemyBullets.push({x:boss.x, y:boss.y, vx:Math.cos(ang)*3.5-1, vy:Math.sin(ang)*3.5, w:10, h:10, color:'#c0392b'});
+          }
+        } else if (lvl === 6) {
+          for (let k=0; k<5; k++) {
+            const ang = Math.PI + (k-2)*0.3;
+            enemyBullets.push({x:boss.x-40, y:boss.y, vx:Math.cos(ang)*4, vy:Math.sin(ang)*4 + Math.sin(Date.now()/200)*1, w:10, h:10, color:'#3498db'});
+          }
+        } else if (lvl === 7) {
+          boss.spiral += 0.3;
+          for (let k=0; k<4; k++) {
+            const ang = boss.spiral + k*Math.PI/2;
+            enemyBullets.push({x:boss.x, y:boss.y, vx:Math.cos(ang)*3.5-1.5, vy:Math.sin(ang)*3.5, w:10, h:10, color:'#f1c40f'});
+          }
+        } else if (lvl === 8) {
+          for (let k=0; k<3; k++) {
+            enemyBullets.push({x:boss.x-40, y:boss.y-20+k*20, vx:-5, vy:0, w:14, h:8, color:'#e74c3c'});
+          }
+        } else if (lvl === 9) {
+          const dy = (Math.random()-0.5)*H;
+          enemyBullets.push({x:boss.x-40, y:boss.y+dy, vx:-4, vy:0, w:12, h:12, color:'#9b59b6'});
+          enemyBullets.push({x:boss.x-40, y:boss.y-dy, vx:-4, vy:0, w:12, h:12, color:'#9b59b6'});
+        } else if (lvl === 10) {
+          for (let k=0; k<5; k++) {
+            const ang = Math.PI + (k-2)*0.2;
+            enemyBullets.push({x:boss.x-40, y:boss.y, vx:Math.cos(ang)*4.5, vy:Math.sin(ang)*4.5, w:10, h:10, color:'#2ecc71'});
+          }
+        } else if (lvl === 11) {
+          if (boss.phase === 1) {
+            boss.spiral += 0.3;
+            for (let k=0; k<8; k++) {
+              const ang = boss.spiral + k*Math.PI/4;
+              enemyBullets.push({x:boss.x, y:boss.y, vx:Math.cos(ang)*4, vy:Math.sin(ang)*4, w:10, h:10, color:'#f1c40f'});
+            }
+          } else {
+            boss.spiral += 0.5;
+            for (let k=0; k<12; k++) {
+              const ang = boss.spiral + k*Math.PI/6;
+              enemyBullets.push({x:boss.x, y:boss.y, vx:Math.cos(ang)*5, vy:Math.sin(ang)*5, w:12, h:12, color:'#e74c3c'});
+            }
+            const dx = player.x - boss.x, dy = player.y - boss.y, dist = Math.hypot(dx, dy);
+            enemyBullets.push({x:boss.x, y:boss.y, vx:dx/dist*6, vy:dy/dist*6, w:14, h:14, color:'#ff00ff'});
+          }
+        }
+        playNote(110, 0.15, 'sawtooth', 0.05);
+      }
+
+      for (let j=player.bullets.length-1; j>=0; j--) {
+        if (!boss) break;
+        const b = player.bullets[j];
+        const bw = b.w/2, bh = b.h/2;
+        if (Math.abs(b.x - boss.x) < boss.w/2 + bw && Math.abs(b.y - boss.y) < boss.h/2 + bh) {
+          const dmg = b.laser ? 3 : 1;
+          boss.hp -= dmg; player.bullets.splice(j,1);
+          spawnParticles(b.x, b.y, '#ffff00', 3);
+          if (boss.hp <= 0) {
+            score += 5000 * (boss.isFinal ? 10 : boss.level);
+            spawnParticles(boss.x, boss.y, '#ff0000', 60);
+            spawnParticles(boss.x, boss.y, '#ffff00', 40);
+            const drops = boss.isFinal ? 2 : 3;
+            for (let k=0; k<drops; k++) {
+              setTimeout(() => {
+                if (powerups.length < 5) dropPowerup(boss.x, boss.y + (k-1)*30, k===0 ? 'P' : undefined);
+              }, k*100);
+            }
+            const wasFinal = boss.isFinal;
+            const bossLevelWas = boss.level;
+            boss = null;
+            enemies = []; enemyBullets = []; particles = [];
+            stopMusic();
+            if (wasFinal) {
+              if (score > highScore) { highScore = score; try { localStorage.setItem('poulpo_highscore', highScore); } catch(e) {} }
+              playVictoryJingle();
+              startEnding();
+              clearJustPressed();
+            } else {
+              if (bossLevelWas < MAX_LEVEL) level++;
+              else level = MAX_LEVEL + 1;
+              transitionLevel = level;
+              victoryTimer = 300;
+              flyTimer = 0; flyX = -80; flyY = H/2;
+              gameState = 'victory';
+              playVictoryJingle();
+            }
+            break;
+          }
+        }
+      }
+      if (boss && player.invincible === 0 && player.invisTimer === 0 && Math.abs(player.x - boss.x) < boss.w/2 && Math.abs(player.y - boss.y) < boss.h/2) {
+        hitPlayer();
+      }
+    }
+  }
+
+  for (let i=enemyBullets.length-1; i>=0; i--) {
+    const b = enemyBullets[i];
+    if (player.invincible === 0 && player.invisTimer === 0 && Math.abs(b.x - player.x) < (player.w/2) && Math.abs(b.y - player.y) < (player.h/2)) {
+      enemyBullets.splice(i,1); hitPlayer();
+    }
+  }
+
+  for (let i=powerups.length-1; i>=0; i--) {
+    const p = powerups[i];
+    p.x += (p.vx || -2);
+    p.y += (p.vy || 0);
+    if (Math.abs(p.x - player.x) < 25 && Math.abs(p.y - player.y) < 25) {
+      if (p.type === 'P') {
+        player.power = Math.min(3, player.power+1);
+        score += 50;
+        playNote(660, 0.1, 'triangle', 0.08);
+        setTimeout(()=>playNote(880, 0.1, 'triangle', 0.08), 80);
+      } else if (p.type === 'L') {
+        player.weapon = 'laser';
+        player.laserTimer = 900;
+        score += 100;
+        playNote(880, 0.1, 'sawtooth', 0.08);
+        setTimeout(()=>playNote(1320, 0.1, 'sawtooth', 0.08), 80);
+        setTimeout(()=>playNote(1760, 0.15, 'sawtooth', 0.08), 160);
+      } else if (p.type === 'I') {
+        player.invisTimer = 300;
+        score += 50;
+        playNote(440, 0.15, 'sine', 0.08);
+        setTimeout(()=>playNote(660, 0.15, 'sine', 0.08), 100);
+        setTimeout(()=>playNote(880, 0.2, 'sine', 0.08), 200);
+      } else if (p.type === 'H') {
+        lives = Math.min(9, lives + 1);
+        score += 100;
+        playNote(523, 0.1, 'triangle', 0.1);
+        setTimeout(()=>playNote(659, 0.1, 'triangle', 0.1), 100);
+        setTimeout(()=>playNote(784, 0.15, 'triangle', 0.1), 200);
+      }
+      powerups.splice(i,1);
+    } else if (p.x < -30) powerups.splice(i,1);
+  }
+
+  for (let i=particles.length-1; i>=0; i--) {
+    const p = particles[i]; p.x += p.vx; p.y += p.vy; p.vy += 0.1; p.life--;
+    if (p.life <= 0) particles.splice(i,1);
+  }
+}
+
+function hitPlayer() {
+  if (player.invincible > 0 || player.invisTimer > 0) return;
+  lives--;
+  if (player.weapon === 'laser') {
+    player.weapon = 'normal';
+    player.laserTimer = 0;
+  } else {
+    player.power = Math.max(1, player.power-1);
+  }
+  player.invincible = 90;
+  spawnParticles(player.x, player.y, '#ffffff', 20);
+  playNote(150, 0.3, 'sawtooth', 0.1);
+  if (lives <= 0) {
+    gameState = 'gameover';
+    if (score > highScore) { highScore = score; try { localStorage.setItem('poulpo_highscore', highScore); } catch(e) {} }
+    stopMusic(); clearJustPressed();
+  }
+}
+
+function spawnParticles(x, y, color, n) {
+  for (let i=0; i<n; i++) {
+    const a = Math.random()*Math.PI*2, s = Math.random()*4+1;
+    particles.push({x, y, vx:Math.cos(a)*s, vy:Math.sin(a)*s, life:20+Math.random()*20, color});
+  }
+}
+
+// ============ MENUS ============
+function updateTitle() {
+  if (press('Enter') || press(' ')) { gameState = 'menu'; menuSelection = 0; playNote(660, 0.1, 'square', 0.08); clearJustPressed(); }
+}
+function updateMenu() {
+  if (press('ArrowUp')) { menuSelection = (menuSelection - 1 + menuItems.length) % menuItems.length; playNote(440, 0.05, 'square', 0.05); }
+  if (press('ArrowDown')) { menuSelection = (menuSelection + 1) % menuItems.length; playNote(440, 0.05, 'square', 0.05); }
+  if (press('Enter') || press(' ')) {
+    if (menuSelection === 0) resetGame();
+    else if (menuSelection === 1) { gameState = 'options'; optionSelection = 0; }
+    else if (menuSelection === 2) gameState = 'credits';
+    playNote(880, 0.1, 'square', 0.08); clearJustPressed();
+  }
+  if (press('Escape')) { gameState = 'title'; clearJustPressed(); }
+}
+function updateOptions() {
+  if (press('ArrowUp')) { optionSelection = (optionSelection - 1 + optionItems.length) % optionItems.length; playNote(440, 0.05, 'square', 0.05); }
+  if (press('ArrowDown')) { optionSelection = (optionSelection + 1) % optionItems.length; playNote(440, 0.05, 'square', 0.05); }
+  if (press('ArrowLeft') || press('ArrowRight')) {
+    const dir = press('ArrowRight') ? 1 : -1;
+    if (optionSelection === 0) options.music = !options.music;
+    else if (optionSelection === 1) options.sfx = !options.sfx;
+    else if (optionSelection === 2) {
+      const livesArr = [2, 3, 5, 7];
+      let idx = livesArr.indexOf(options.lives);
+      if (idx < 0) idx = 1;
+      options.lives = livesArr[(idx + dir + livesArr.length) % livesArr.length];
+    }
+    saveOptions(); playNote(660, 0.1, 'square', 0.08); clearJustPressed();
+  }
+  if (press('Enter') || press('Escape')) { gameState = 'menu'; clearJustPressed(); }
+}
+function updateCredits() { if (press('Enter') || press('Escape')) { gameState = 'menu'; clearJustPressed(); } }
+function updatePaused() {
+  if (press('Escape') || press('p') || press('P')) { gameState = 'playing'; clearJustPressed(); }
+  if (press('q') || press('Q')) { gameState = 'title'; stopMusic(); clearJustPressed(); }
+}
+function updateGameover() {
+  if (press('Enter')) resetGame();
+  if (press('Escape')) { gameState = 'title'; clearJustPressed(); }
+}
+function updateWin() {
+  if (press('Enter')) resetGame();
+  if (press('Escape')) { gameState = 'title'; clearJustPressed(); }
+}
+function updateVictory() {
+  victoryTimer--;
+  if (victoryTimer <= 0) {
+    flyTimer = 150; flyX = -80; flyY = H/2;
+    gameState = 'fly'; clearJustPressed();
+  }
+}
+function updateFly() {
+  flyTimer--;
+  const total = 150, elapsed = total - flyTimer;
+  flyX = -80 + (W + 160) * (elapsed / total);
+  flyY = H/2 + Math.sin(elapsed * 0.08) * 30;
+  if (flyTimer <= 0) { transitionTimer = 120; gameState = 'transition'; clearJustPressed(); }
+}
+function updateTransition() {
+  transitionTimer--;
+  if (transitionTimer <= 0) {
+    levelTimer = 0; spawnTimer = 60;
+    gameState = 'playing'; startMusic(); clearJustPressed();
+  }
+}
+
+// ============ CINÉMATIQUE DE FIN ============
+function updateEnding() {
+  endingTimer++;
+  endingSceneTime++;
+
+  const sceneDurations = [120, 180, 180, 180, 240, 9999];
+  const currentDuration = sceneDurations[endingScene] || 9999;
+
+  if (endingSceneTime >= currentDuration) {
+    if (endingScene < 4) {
+      endingScene++;
+      endingSceneTime = 0;
+    } else if (endingScene === 4) {
+      endingScene = 5;
+      endingSceneTime = 0;
+    }
+  }
+
+  if (press('Enter') || press(' ')) {
+    if (endingScene < 5) {
+      endingScene++;
+      endingSceneTime = 0;
+      playNote(660, 0.1, 'square', 0.08);
+    } else {
+      resetGame();
+    }
+    clearJustPressed();
+  }
+
+  if (press('Escape') && endingScene < 5) {
+    gameState = 'title';
+    clearJustPressed();
+  }
+}
+
+// ============ DRAW ============
+function getCurrentLevelData() {
+  if (level > MAX_LEVEL) return LEVELS.final;
+  return LEVELS[Math.min(level, MAX_LEVEL)] || LEVELS[1];
+}
+function drawBackground() {
+  const lvlData = getCurrentLevelData();
+  const g = ctx.createLinearGradient(0,0,W,0);
+  g.addColorStop(0, lvlData.bgTop); g.addColorStop(1, lvlData.bgBot);
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+  for (const s of stars) {
+    ctx.fillStyle = lvlData.starColor;
+    ctx.globalAlpha = 0.3 + s.s/3;
+    ctx.fillRect(s.x, s.y, s.s, s.s);
+  }
+  ctx.globalAlpha = 1;
+  if (level === 2) {
+    for (let x=0; x<W; x+=20) {
+      const h = 10 + Math.sin(Date.now()/300 + x*0.05)*8;
+      ctx.fillStyle = '#ff4400'; ctx.fillRect(x, H-h, 20, h);
+      ctx.fillStyle = '#ffcc00'; ctx.fillRect(x, H-h+4, 20, 3);
+    }
+  } else if (level === 3) {
+    for (let x=0; x<W; x+=40) {
+      ctx.fillStyle = '#0a3a0a';
+      ctx.fillRect(x, 0, 20, 20 + Math.sin(Date.now()/500 + x)*10);
+    }
+  } else if (level === 4) {
+    for (let x=0; x<W; x+=30) {
+      const y = (Date.now()/20 + x*7) % H;
+      ctx.fillStyle = '#aaddff'; ctx.fillRect(x, y, 3, 3);
+    }
+  } else if (level === 5) {
+    for (let x=0; x<W; x+=15) {
+      const h = 15 + Math.sin(Date.now()/150 + x*0.1)*10;
+      ctx.fillStyle = '#ff0000'; ctx.fillRect(x, H-h, 15, h);
+      ctx.fillStyle = '#ffaa00'; ctx.fillRect(x+3, H-h+5, 9, 5);
+    }
+  } else if (level === 6) {
+    for (let i=0; i<20; i++) {
+      const bx = (i*137 + Date.now()/30) % W;
+      const by = (i*89 + Date.now()/50) % H;
+      ctx.strokeStyle = 'rgba(136,204,255,0.4)';
+      ctx.beginPath(); ctx.arc(bx, by, 4 + (i%3)*2, 0, Math.PI*2); ctx.stroke();
+    }
+  } else if (level === 7) {
+    for (let x=0; x<W; x+=10) {
+      const h = 30 + Math.sin(x*0.05)*15 + Math.cos(Date.now()/600 + x*0.02)*5;
+      ctx.fillStyle = '#c9a03a'; ctx.fillRect(x, H-h, 10, h);
+    }
+  } else if (level === 8) {
+    for (let x=0; x<W; x+=40) { ctx.fillStyle = '#333'; ctx.fillRect(x, 0, 3, H); }
+    for (let y=0; y<H; y+=40) { ctx.fillStyle = '#333'; ctx.fillRect(0, y, W, 3); }
+  } else if (level === 9) {
+    for (let x=0; x<W; x+=50) {
+      const h = 20 + Math.sin(Date.now()/400 + x*0.07)*10;
+      ctx.fillStyle = 'rgba(155,89,182,0.3)'; ctx.fillRect(x, H-h, 50, h);
+    }
+  } else if (level === 10) {
+    for (let i=0; i<5; i++) {
+      const nx = (i*150 + Date.now()/80) % W;
+      const ny = 50 + Math.sin(i*2 + Date.now()/1000)*60 + 40;
+      ctx.fillStyle = 'rgba(255,136,204,0.15)';
+      ctx.beginPath(); ctx.arc(nx, ny, 40, 0, Math.PI*2); ctx.fill();
+    }
+  } else if (level > MAX_LEVEL) {
+    for (let x=0; x<W; x+=12) {
+      const h = 20 + Math.sin(Date.now()/120 + x*0.15)*12;
+      ctx.fillStyle = '#e67e22'; ctx.fillRect(x, H-h, 12, h);
+      ctx.fillStyle = '#f1c40f'; ctx.fillRect(x+2, H-h+6, 8, 6);
+    }
+  }
+}
+function drawTitle() {
+  drawBackground();
+  for (const p of menuPenguins) {
+    p.x += p.vx; p.wobble += 0.1;
+    if (p.x > W+40) { p.x = -40; p.y = 80+Math.random()*200; }
+    const py = p.y + Math.sin(p.wobble)*15;
+    drawSprite(SPR_PENGUIN_DECO, p.x, py, 1, true);
+  }
+  const t = Date.now()/500, scale = 1 + Math.sin(t)*0.03;
+  ctx.save();
+  ctx.translate(W/2, 110); ctx.scale(scale, scale);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = 'bold 48px monospace';
+  ctx.fillStyle = '#000'; ctx.fillText('POULPO ATTACK', 4, 4);
+  ctx.fillStyle = '#ffcc00'; ctx.fillText('POULPO ATTACK', 0, 0);
+  ctx.fillStyle = '#ff4444'; ctx.fillText('POULPO ATTACK', -2, -2);
+  ctx.restore();
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'center';
+  ctx.fillText("Un shoot'em up déjanté", W/2, 160);
+  if (Math.floor(Date.now()/500) % 2 === 0) {
+    ctx.fillStyle = '#ffff00'; ctx.font = 'bold 20px monospace';
+    ctx.fillText(isTouch ? 'TAP pour commencer' : 'Appuie sur ENTRÉE pour commencer', W/2, 240);
+  }
+  if (highScore > 0) { ctx.fillStyle = '#aaa'; ctx.font = '14px monospace'; ctx.fillText(`Meilleur score : ${highScore}`, W/2, 300); }
+}
+function drawMenu() {
+  drawBackground();
+  for (const p of menuPenguins) {
+    p.x += p.vx; p.wobble += 0.1;
+    if (p.x > W+40) { p.x = -40; p.y = 80+Math.random()*200; }
+    const py = p.y + Math.sin(p.wobble)*15;
+    drawSprite(SPR_PENGUIN_DECO, p.x, py, 1, true);
+  }
+  ctx.fillStyle = '#ffcc00'; ctx.font = 'bold 32px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('MENU', W/2, 60);
+  ctx.font = 'bold 22px monospace';
+  menuItems.forEach((item, i) => {
+    const y = 140 + i*50, sel = i === menuSelection;
+    if (sel) {
+      ctx.fillStyle = 'rgba(255,204,0,0.2)'; ctx.fillRect(W/2-150, y-20, 300, 40);
+      ctx.fillStyle = '#ffff00'; ctx.fillText('▶ ' + item + ' ◀', W/2, y);
+    } else {
+      ctx.fillStyle = '#ccc'; ctx.fillText(item, W/2, y);
+    }
+  });
+  ctx.fillStyle = '#666'; ctx.font = isTouch ? 'bold 12px monospace' : '12px monospace';
+  ctx.fillText(isTouch ? 'TAP sur un item pour le choisir' : '↑↓ naviguer   ENTRÉE valider', W/2, H-30);
+}
+function drawOptions() {
+  drawBackground();
+  ctx.fillStyle = '#ffcc00'; ctx.font = 'bold 32px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('OPTIONS', W/2, 60);
+  ctx.font = 'bold 18px monospace';
+  optionItems.forEach((item, i) => {
+    const y = 120 + i*45, sel = i === optionSelection;
+    let val = '';
+    if (i === 0) val = options.music ? 'ON' : 'OFF';
+    else if (i === 1) val = options.sfx ? 'ON' : 'OFF';
+    else if (i === 2) val = `${options.lives} vies`;
+    if (isTouch) {
+      ctx.fillStyle = sel ? 'rgba(255,204,0,0.25)' : 'rgba(255,255,255,0.05)';
+      ctx.fillRect(W/2-200, y-20, 400, 40);
+    }
+    ctx.fillStyle = sel ? '#ffff00' : '#ccc';
+    let text = val ? `${item} : ${val}` : item;
+    if (sel && !isTouch) text = '▶ ' + text + ' ◀';
+    ctx.fillText(text, W/2, y);
+  });
+  ctx.fillStyle = '#888'; ctx.font = '11px monospace';
+  ctx.fillText('Les armes se gagnent en jeu !', W/2, H-55);
+  ctx.fillStyle = '#666'; ctx.font = '11px monospace';
+  ctx.fillText(isTouch ? 'TAP sur un item pour modifier' : '↑↓ naviguer   ←→ modifier   ENTRÉE/ÉCHAP retour', W/2, H-30);
+}
+function drawCredits() {
+  drawBackground();
+  ctx.fillStyle = '#ffcc00'; ctx.font = 'bold 32px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('CRÉDITS', W/2, 60);
+  ctx.fillStyle = '#fff'; ctx.font = '16px monospace';
+  ctx.fillText('POULPO ATTACK', W/2, 120);
+  ctx.fillText("Un shoot'em up original", W/2, 145);
+  ctx.fillStyle = '#ffcc00'; ctx.font = 'bold 16px monospace';
+  ctx.fillText('Conçu par Full Arcade', W/2, 180);
+  ctx.fillStyle = '#aaa'; ctx.font = '13px monospace';
+  ctx.fillText('10 mondes + boss final', W/2, 215);
+  ctx.fillText('11 boss différents', W/2, 235);
+  ctx.fillText("30 types d'ennemis", W/2, 255);
+  ctx.fillText('Sprites : pixel-art par code', W/2, 280);
+  ctx.fillText('Musique : Web Audio API', W/2, 300);
+  ctx.fillStyle = '#666'; ctx.font = '12px monospace';
+  ctx.fillText(isTouch ? 'TAP pour revenir' : 'ENTRÉE/ÉCHAP pour revenir', W/2, H-30);
+}
+function drawVictory() {
+  drawGame();
+  ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillRect(0,0,W,H);
+  const t = Date.now() / 200;
+  const pulse = 1 + Math.sin(t) * 0.08;
+  ctx.save();
+  ctx.translate(W/2, H/2 - 40);
+  ctx.scale(pulse, pulse);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = 'bold 48px monospace';
+  ctx.fillStyle = '#000'; ctx.fillText('BOSS VAINCU !', 4, 4);
+  ctx.fillStyle = '#ffcc00'; ctx.fillText('BOSS VAINCU !', 0, 0);
+  ctx.fillStyle = '#ff4444'; ctx.fillText('BOSS VAINCU !', -2, -2);
+  ctx.restore();
+  for (let i=0; i<8; i++) {
+    const ang = (Date.now()/500 + i*Math.PI/4);
+    const r = 100 + Math.sin(Date.now()/200 + i)*15;
+    const sx = W/2 + Math.cos(ang) * r;
+    const sy = H/2 - 40 + Math.sin(ang) * r * 0.6;
+    ctx.fillStyle = '#ffff00';
+    ctx.beginPath();
+    for (let k=0; k<5; k++) {
+      const a = k * Math.PI * 2 / 5 - Math.PI/2;
+      const x1 = sx + Math.cos(a) * 6;
+      const y1 = sy + Math.sin(a) * 6;
+      if (k === 0) ctx.moveTo(x1, y1); else ctx.lineTo(x1, y1);
+      const a2 = a + Math.PI/5;
+      const x2 = sx + Math.cos(a2) * 2.5;
+      const y2 = sy + Math.sin(a2) * 2.5;
+      ctx.lineTo(x2, y2);
+    }
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 18px monospace'; ctx.textAlign = 'center';
+  ctx.fillText(`+${5000 * (transitionLevel - 1)} points`, W/2, H/2 + 40);
+  const secLeft = Math.ceil(victoryTimer / 60);
+  ctx.fillStyle = '#aaa'; ctx.font = 'bold 14px monospace';
+  ctx.fillText(`Niveau suivant dans ${secLeft}...`, W/2, H - 30);
+}
+function drawFly() {
+  const lvlData = transitionLevel > MAX_LEVEL ? LEVELS.final : (LEVELS[transitionLevel] || LEVELS[1]);
+  const g = ctx.createLinearGradient(0,0,W,0);
+  g.addColorStop(0, lvlData.bgTop); g.addColorStop(1, lvlData.bgBot);
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+  for (const s of stars) {
+    ctx.fillStyle = lvlData.starColor;
+    ctx.globalAlpha = 0.3 + s.s/3;
+    ctx.fillRect(s.x, s.y, s.s, s.s);
+  }
+  ctx.globalAlpha = 1;
+  const total = 150, elapsed = total - flyTimer;
+  for (let i=1; i<=8; i++) {
+    const trailX = flyX - i*14;
+    const trailY = H/2 + Math.sin((elapsed - i*3) * 0.08) * 30;
+    const alpha = 1 - i/9;
+    ctx.globalAlpha = alpha * 0.7;
+    ctx.fillStyle = '#ff6b00';
+    ctx.beginPath(); ctx.ellipse(trailX, trailY, 8, 10 - i*0.5, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ffcc00';
+    ctx.beginPath(); ctx.ellipse(trailX, trailY, 4, 6 - i*0.4, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.ellipse(trailX, trailY, 2, 3 - i*0.2, 0, 0, Math.PI*2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  for (let i=0; i<5; i++) {
+    const sparkX = flyX - 30 - Math.random()*40;
+    const sparkY = H/2 + Math.sin(elapsed*0.08)*30 + (Math.random()-0.5)*30;
+    ctx.fillStyle = ['#ffff00','#ff8800','#ffffff'][i%3];
+    ctx.fillRect(sparkX, sparkY, 3, 3);
+  }
+  drawSprite(SPR_PLAYER, flyX, flyY, 1.2);
+  ctx.fillStyle = '#ff6b00';
+  ctx.beginPath();
+  ctx.moveTo(flyX - 28, flyY + 10);
+  ctx.lineTo(flyX - 60 - Math.random()*20, flyY + 4 + Math.random()*12);
+  ctx.lineTo(flyX - 28, flyY + 18);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#ffcc00';
+  ctx.beginPath();
+  ctx.moveTo(flyX - 28, flyY + 12);
+  ctx.lineTo(flyX - 48 - Math.random()*15, flyY + 8 + Math.random()*8);
+  ctx.lineTo(flyX - 28, flyY + 16);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 20px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  const lvlText = transitionLevel > MAX_LEVEL ? 'ROYAUME POULPO' : `NIVEAU ${transitionLevel}`;
+  ctx.fillText(lvlText, W/2, 20);
+  ctx.fillStyle = '#ffff00'; ctx.font = 'bold 14px monospace';
+  ctx.fillText('En route vers...', W/2, 50);
+}
+function drawTransition() {
+  const lvlData = transitionLevel > MAX_LEVEL ? LEVELS.final : (LEVELS[transitionLevel] || LEVELS[1]);
+  const isFinalTrans = transitionLevel > MAX_LEVEL;
+  const g = ctx.createLinearGradient(0,0,W,0);
+  g.addColorStop(0, lvlData.bgTop); g.addColorStop(1, lvlData.bgBot);
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+  for (const s of stars) {
+    ctx.fillStyle = lvlData.starColor;
+    ctx.globalAlpha = 0.3 + s.s/3;
+    ctx.fillRect(s.x, s.y, s.s, s.s);
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = isFinalTrans ? 'rgba(60,0,0,0.6)' : 'rgba(0,0,0,0.5)';
+  ctx.fillRect(0,0,W,H);
+  const total = isFinalTrans ? 150 : 120;
+  const elapsed = total - transitionTimer;
+  const slideIn = Math.min(1, elapsed / 20);
+  const fadeOut = transitionTimer < 20 ? transitionTimer / 20 : 1;
+  const bannerH = isFinalTrans ? 120 : 100;
+  const bannerY = H/2 - bannerH/2;
+  const bannerX = (1 - slideIn) * -W;
+  ctx.save(); ctx.globalAlpha = fadeOut;
+  ctx.fillStyle = isFinalTrans ? '#3a1a0a' : lvlData.bgTop;
+  ctx.fillRect(bannerX, bannerY, W, bannerH);
+  ctx.fillStyle = isFinalTrans ? '#f1c40f' : '#ffcc00';
+  ctx.fillRect(bannerX, bannerY, W, 4);
+  ctx.fillRect(bannerX, bannerY + bannerH - 4, W, 4);
+  if (isFinalTrans) {
+    ctx.fillStyle = '#ff4444'; ctx.font = 'bold 38px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('⚠ BOSS FINAL ⚠', W/2 + bannerX, bannerY + 30);
+    ctx.fillStyle = '#ffff00'; ctx.font = 'bold 22px monospace';
+    ctx.fillText('ROYAUME POULPO', W/2 + bannerX, bannerY + 65);
+    ctx.fillStyle = '#ff8888'; ctx.font = 'bold 16px monospace';
+    ctx.fillText("Roi Poulpo t'attend...", W/2 + bannerX, bannerY + 95);
+  } else {
+    ctx.fillStyle = '#ffff00'; ctx.font = 'bold 36px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(`NIVEAU ${transitionLevel} / ${MAX_LEVEL}`, W/2 + bannerX, bannerY + 30);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 20px monospace';
+    ctx.fillText(lvlData.name, W/2 + bannerX, bannerY + 62);
+    ctx.fillStyle = '#ff8888'; ctx.font = 'bold 14px monospace';
+    ctx.fillText(`Boss : ${lvlData.boss}`, W/2 + bannerX, bannerY + 88);
+  }
+  ctx.restore();
+  ctx.fillStyle = '#aaa'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('Prépare-toi...', W/2, H - 30);
+  const barW = 200, barX = W/2 - barW/2, barY = H - 20;
+  ctx.fillStyle = '#333'; ctx.fillRect(barX, barY, barW, 6);
+  ctx.fillStyle = isFinalTrans ? '#e74c3c' : '#ffcc00';
+  ctx.fillRect(barX, barY, barW * (elapsed/total), 6);
+}
+function drawGame() {
+  drawBackground();
+  for (const p of powerups) {
+    const spr = POWERUP_SPRITES[p.type] || SPR_POWERUP_P;
+    drawSprite(spr, p.x, p.y, 1);
+  }
+  for (const b of player.bullets) {
+    if (b.laser) {
+      const grad = ctx.createLinearGradient(b.x, b.y, b.x + b.w, b.y);
+      grad.addColorStop(0, 'rgba(74,175,255,0.2)');
+      grad.addColorStop(0.5, 'rgba(168,216,255,1)');
+      grad.addColorStop(1, 'rgba(74,175,255,0.8)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(b.x, b.y + b.h/2 - 1, b.w, 2);
+    } else {
+      ctx.fillStyle = '#ffff00'; ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.fillStyle = '#ff8800'; ctx.fillRect(b.x, b.y+1, b.w, b.h-2);
+    }
+  }
+  for (const b of enemyBullets) {
+    ctx.fillStyle = b.color || '#ff00ff';
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.w/2, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.w/4, 0, Math.PI*2); ctx.fill();
+  }
+  for (const e of enemies) drawEnemySprite(e);
+  if (boss) drawBossSprite();
+  drawPlayerSprite();
+  for (const p of particles) {
+    ctx.globalAlpha = p.life / 40;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x-2, p.y-2, 4, 4);
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 14px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.fillText(`SCORE ${score}`, 10, 10);
+  ctx.fillText(`VIES ${lives}`, 10, 28);
+  const lvlData = getCurrentLevelData();
+  const lvlLabel = level > MAX_LEVEL ? `FINAL - ${lvlData.name}` : `NIV. ${level}/${MAX_LEVEL} - ${lvlData.name}`;
+  ctx.fillText(lvlLabel, 10, 46);
+  if (player.weapon === 'laser') {
+    const secLeft = Math.ceil(player.laserTimer / 60);
+    const blink = secLeft <= 3 && Math.floor(Date.now()/150) % 2 === 0;
+    ctx.fillStyle = blink ? '#ff4444' : '#4aafff';
+    ctx.fillText(`⚡ LASER ${secLeft}s`, 10, 64);
+  } else {
+    ctx.fillStyle = '#fff';
+    ctx.fillText(`POWER ${'★'.repeat(player.power)}`, 10, 64);
+  }
+  if (player.invisTimer > 0) {
+    ctx.fillStyle = '#9b59b6';
+    ctx.fillText(`INVIS ${Math.ceil(player.invisTimer/60)}s`, 10, 82);
+  }
+
+  if (boss && !boss.entering) {
+    const barW = 600, barH = 18;
+    const barX = W/2 - barW/2, barY = 10;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(barX-2, barY-2, barW+4, barH+4);
+    ctx.fillStyle = boss.isFinal ? '#f1c40f' : '#e74c3c';
+    ctx.fillRect(barX, barY, barW * (boss.hp/boss.maxHp), barH);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(barX + 200, barY); ctx.lineTo(barX + 200, barY + barH);
+    ctx.moveTo(barX + 400, barY); ctx.lineTo(barX + 400, barY + barH);
+    ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.strokeRect(barX, barY, barW, barH);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center';
+    let bossLabel = boss.name;
+    if (boss.isFinal) bossLabel += (boss.phase === 1 ? ' - Phase 1' : ' - Phase 2 !');
+    ctx.fillText(bossLabel, W/2, barY + 34);
+    ctx.fillStyle = '#ffcc00'; ctx.font = 'bold 11px monospace';
+    ctx.fillText(`${boss.hp} / ${boss.maxHp}`, W/2, barY + 48);
+  }
+
+  if (isTouch && gameState === 'playing') {
+    if (touchState.joyId !== null) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(touchState.joyOriginX, touchState.joyOriginY, 50, 0, Math.PI*2); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.15)';
+      ctx.beginPath(); ctx.arc(touchState.joyOriginX, touchState.joyOriginY, 50, 0, Math.PI*2); ctx.fill();
+      const sx = touchState.joyOriginX + touchState.joyX * 50;
+      const sy = touchState.joyOriginY + touchState.joyY * 50;
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      ctx.beginPath(); ctx.arc(sx, sy, 22, 0, Math.PI*2); ctx.fill();
+    } else {
+      ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(W*0.15, H*0.7, 40, 0, Math.PI*2); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center';
+      ctx.fillText('MOVE', W*0.15, H*0.7 + 55);
+    }
+    const fireX = W*0.85, fireY = H*0.7, fireR = 42;
+    ctx.fillStyle = touchState.fire ? 'rgba(255,80,80,0.6)' : 'rgba(255,100,100,0.3)';
+    ctx.beginPath(); ctx.arc(fireX, fireY, fireR, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(fireX, fireY, fireR, 0, Math.PI*2); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('FIRE', fireX, fireY);
+    const pauseX = W - 30, pauseY = 30;
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.beginPath(); ctx.arc(pauseX, pauseY, 20, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(pauseX, pauseY, 20, 0, Math.PI*2); ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(pauseX-6, pauseY-8, 4, 16);
+    ctx.fillRect(pauseX+2, pauseY-8, 4, 16);
+  }
+}
+function drawPaused() {
+  drawGame();
+  ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle = '#ffcc00'; ctx.font = 'bold 40px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('PAUSE', W/2, H/2 - 70);
+  if (isTouch) {
+    const btnW = 200, btnH = 50;
+    const b1x = W/2 - btnW/2, b1y = H/2 - 20;
+    ctx.fillStyle = 'rgba(0,200,0,0.5)';
+    ctx.fillRect(b1x, b1y, btnW, btnH);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.strokeRect(b1x, b1y, btnW, btnH);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 20px monospace';
+    ctx.fillText('REPRENDRE', W/2, b1y + btnH/2);
+    const b2y = H/2 + 50;
+    ctx.fillStyle = 'rgba(200,0,0,0.5)';
+    ctx.fillRect(b1x, b2y, btnW, btnH);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.strokeRect(b1x, b2y, btnW, btnH);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 20px monospace';
+    ctx.fillText('MENU', W/2, b2y + btnH/2);
+  } else {
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 16px monospace';
+    ctx.fillText('ÉCHAP = reprendre', W/2, H/2+30);
+    ctx.fillText('Q = retour au menu', W/2, H/2+55);
+  }
+}
+function drawGameover() {
+  drawGame();
+  ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle = '#ff4444'; ctx.font = 'bold 40px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('GAME OVER', W/2, H/2-80);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 18px monospace';
+  ctx.fillText(`Score : ${score}`, W/2, H/2-35);
+  const lvlText = level > MAX_LEVEL ? 'Boss final' : `Niveau atteint : ${level}`;
+  ctx.fillText(lvlText, W/2, H/2-10);
+  if (score >= highScore && score > 0) {
+    ctx.fillStyle = '#ffff00'; ctx.font = 'bold 16px monospace';
+    ctx.fillText('★ NOUVEAU RECORD ★', W/2, H/2+20);
+  }
+  if (isTouch) {
+    const btnW = 200, btnH = 50;
+    const b1x = W/2 - btnW/2, b1y = H/2 + 40;
+    ctx.fillStyle = 'rgba(0,200,0,0.5)';
+    ctx.fillRect(b1x, b1y, btnW, btnH);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.strokeRect(b1x, b1y, btnW, btnH);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 20px monospace';
+    ctx.fillText('REJOUER', W/2, b1y + btnH/2);
+    const b2y = b1y + btnH + 10;
+    ctx.fillStyle = 'rgba(200,0,0,0.5)';
+    ctx.fillRect(b1x, b2y, btnW, btnH);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.strokeRect(b1x, b2y, btnW, btnH);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 20px monospace';
+    ctx.fillText('MENU', W/2, b2y + btnH/2);
+  } else {
+    ctx.fillStyle = '#aaa'; ctx.font = 'bold 14px monospace';
+    ctx.fillText('ENTRÉE = rejouer   ÉCHAP = menu', W/2, H/2+85);
+  }
+}
+function drawWin() {
+  drawGame();
+  ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(0,0,W,H);
+  for (let i=0; i<30; i++) {
+    const cx = (i*73 + Date.now()/20) % W;
+    const cy = (i*47 + Date.now()/15) % H;
+    ctx.fillStyle = ['#f1c40f','#e74c3c','#3498db','#2ecc71','#9b59b6'][i%5];
+    ctx.fillRect(cx, cy, 4, 4);
+  }
+  ctx.fillStyle = '#ffff00'; ctx.font = 'bold 44px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('VICTOIRE !', W/2, H/2-80);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 18px monospace';
+  ctx.fillText('Tu as vaincu les 10 mondes', W/2, H/2-35);
+  ctx.fillText('et le Roi Poulpo !', W/2, H/2-10);
+  ctx.fillStyle = '#ffcc00'; ctx.font = 'bold 22px monospace';
+  ctx.fillText(`Score final : ${score}`, W/2, H/2+30);
+  if (score >= highScore && score > 0) {
+    ctx.fillStyle = '#ffff00'; ctx.font = 'bold 16px monospace';
+    ctx.fillText('★ NOUVEAU RECORD ★', W/2, H/2+65);
+  }
+  if (isTouch) {
+    const btnW = 200, btnH = 50;
+    const b1x = W/2 - btnW/2, b1y = H/2 + 90;
+    ctx.fillStyle = 'rgba(0,200,0,0.5)';
+    ctx.fillRect(b1x, b1y, btnW, btnH);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.strokeRect(b1x, b1y, btnW, btnH);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 20px monospace';
+    ctx.fillText('REJOUER', W/2, b1y + btnH/2);
+    const b2y = b1y + btnH + 10;
+    ctx.fillStyle = 'rgba(200,0,0,0.5)';
+    ctx.fillRect(b1x, b2y, btnW, btnH);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.strokeRect(b1x, b2y, btnW, btnH);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 20px monospace';
+    ctx.fillText('MENU', W/2, b2y + btnH/2);
+  } else {
+    ctx.fillStyle = '#aaa'; ctx.font = 'bold 14px monospace';
+    ctx.fillText('ENTRÉE = rejouer   ÉCHAP = menu', W/2, H/2+105);
+  }
+}
+
+function drawEnding() {
+  const t = endingSceneTime;
+
+  // ========== SCÈNE 0 : EXPLOSION FINALE ==========
+  if (endingScene === 0) {
+    const flash = Math.max(0, 1 - t/15);
+    ctx.fillStyle = `rgb(${Math.floor(255*flash)}, ${Math.floor(200*flash)}, ${Math.floor(50*flash)})`;
+    ctx.fillRect(0,0,W,H);
+    for (let i=0; i<40; i++) {
+      const sx = (i*97 + Date.now()/20) % W;
+      const sy = (i*53 + Date.now()/30) % H;
+      ctx.fillStyle = '#fff';
+      ctx.globalAlpha = 0.5 + Math.sin(Date.now()/100 + i)*0.3;
+      ctx.fillRect(sx, sy, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+    const ex = W/2 + 50, ey = H/2;
+    for (let i=0; i<40; i++) {
+      const a = (i * 0.4) + t * 0.05;
+      const dist = t * 4 + i * 3;
+      const px = ex + Math.cos(a) * dist;
+      const py = ey + Math.sin(a) * dist;
+      const size = Math.max(0, 8 - t*0.15) + 2;
+      ctx.fillStyle = i % 3 === 0 ? '#ff0000' : i % 3 === 1 ? '#ffcc00' : '#ffffff';
+      ctx.beginPath(); ctx.arc(px, py, size, 0, Math.PI*2); ctx.fill();
+    }
+    const shockR = t * 12;
+    ctx.strokeStyle = `rgba(255,255,255,${Math.max(0, 1 - t/60)})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(ex, ey, shockR, 0, Math.PI*2); ctx.stroke();
+    if (t > 60) {
+      ctx.fillStyle = '#ffff00';
+      ctx.font = 'bold 24px monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('LE ROYAUME EST LIBÉRÉ !', W/2, H/2 + 100);
+    }
+    return;
+  }
+
+  // ========== SCÈNE 1 : LE PINGOUIN VAINQUEUR ==========
+  if (endingScene === 1) {
+    const pulse = 0.15 + Math.sin(Date.now()/300) * 0.05;
+    ctx.fillStyle = '#1a0a05';
+    ctx.fillRect(0,0,W,H);
+    const grad = ctx.createRadialGradient(W/2, H/2, 0, W/2, H/2, W/2);
+    grad.addColorStop(0, `rgba(241,196,15,${pulse})`);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0,0,W,H);
+    for (let i=0; i<30; i++) {
+      const sx = (i*73 + Date.now()/40) % W;
+      const sy = (i*41 + Date.now()/60) % H;
+      ctx.fillStyle = '#f1c40f';
+      ctx.globalAlpha = 0.4 + Math.sin(Date.now()/200 + i)*0.3;
+      ctx.fillRect(sx, sy, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+    const hover = Math.sin(t*0.1) * 8;
+    drawSprite(SPR_PLAYER, W/2, H/2 - 20 + hover, 1.5);
+    ctx.strokeStyle = `rgba(241,196,15,${0.3 + Math.sin(t*0.15)*0.2})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(W/2, H/2 - 20 + hover, 50 + Math.sin(t*0.1)*5, 0, Math.PI*2); ctx.stroke();
+    if (t > 30) {
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 20px monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('Le royaume de Poulpo est enfin en paix...', W/2, H/2 + 90);
+    }
+    if (t > 90) {
+      ctx.fillStyle = '#ffcc00';
+      ctx.font = 'bold 16px monospace';
+      ctx.fillText('Grâce à toi, brave pingouin !', W/2, H/2 + 120);
+    }
+    return;
+  }
+
+  // ========== SCÈNE 2 : RETOUR VERS LA TERRE ==========
+  if (endingScene === 2) {
+    const g = ctx.createLinearGradient(0,0,W,0);
+    g.addColorStop(0, '#0a0a2a'); g.addColorStop(1, '#1a0a2a');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    for (let i=0; i<80; i++) {
+      const sx = (i*37 - Date.now()/8) % W;
+      const sy = (i*91) % H;
+      ctx.fillStyle = '#fff';
+      ctx.globalAlpha = 0.5 + Math.sin(i)*0.3;
+      ctx.fillRect((sx+W)%W, sy, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+    const progress = Math.min(1, t / 150);
+    const shipX = W + 100 - (W + 200) * progress;
+    const shipY = H/2 + Math.sin(t*0.08) * 30;
+    for (let i=1; i<=10; i++) {
+      const trailX = shipX + i*14;
+      const trailY = H/2 + Math.sin((t - i*3)*0.08) * 30;
+      const alpha = (1 - i/11) * 0.7;
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = '#ff6b00';
+      ctx.beginPath(); ctx.ellipse(trailX, trailY, 8, 10 - i*0.5, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#ffcc00';
+      ctx.beginPath(); ctx.ellipse(trailX, trailY, 4, 6 - i*0.4, 0, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    drawSprite(SPR_PLAYER, shipX, shipY, 1.2);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 18px monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText('En route vers la maison...', W/2, 20);
+    return;
+  }
+
+  // ========== SCÈNE 3 : ATTERRISSAGE ==========
+  if (endingScene === 3) {
+    const progress = Math.min(1, t / 100);
+    const r = Math.floor(10 + progress * 135);
+    const g2 = Math.floor(10 + progress * 170);
+    const b = Math.floor(42 + progress * 200);
+    ctx.fillStyle = `rgb(${r}, ${g2}, ${b})`;
+    ctx.fillRect(0,0,W,H);
+    if (progress > 0.3) {
+      const cloudAlpha = Math.min(1, (progress - 0.3) * 2);
+      ctx.globalAlpha = cloudAlpha * 0.7;
+      for (let i=0; i<6; i++) {
+        const cx = (i * 130 + Date.now()/80) % (W + 100) - 50;
+        const cy = 60 + (i%3) * 50;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(cx, cy, 30, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(cx+25, cy+5, 25, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(cx-25, cy+5, 25, 0, Math.PI*2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (progress > 0.5) {
+      const grassAlpha = Math.min(1, (progress - 0.5) * 3);
+      ctx.fillStyle = `rgba(46, 204, 113, ${grassAlpha})`;
+      ctx.fillRect(0, H - 60, W, 60);
+      ctx.fillStyle = `rgba(39, 174, 96, ${grassAlpha})`;
+      for (let x=0; x<W; x+=8) {
+        ctx.fillRect(x, H - 60 - Math.sin(x*0.2) * 5, 4, 60);
+      }
+    }
+    const shipY = -50 + progress * (H/2 + 50);
+    const shipX = W/2;
+    if (progress < 1) {
+      ctx.fillStyle = '#ff6b00';
+      ctx.beginPath();
+      ctx.moveTo(shipX, shipY + 25);
+      ctx.lineTo(shipX - 10 + Math.random()*20, shipY + 50 + Math.random()*15);
+      ctx.lineTo(shipX + 10, shipY + 25);
+      ctx.closePath(); ctx.fill();
+    }
+    drawSprite(SPR_PLAYER, shipX, shipY, 1.3);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 20px monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText('Enfin de retour sur Terre !', W/2, 20);
+    return;
+  }
+
+  // ========== SCÈNE 4 : CRÉDITS ==========
+  if (endingScene === 4) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0,0,W,H);
+    for (let i=0; i<40; i++) {
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.fillRect((i*83) % W, (i*47) % H, 1, 1);
+    }
+    const scrollY = -t * 1.2;
+    const credits = [
+      { text: 'POULPO ATTACK', color: '#ffcc00', size: 36, y: 60 },
+      { text: '', y: 100 },
+      { text: 'Une aventure de Full Arcade', color: '#fff', size: 18, y: 130 },
+      { text: '', y: 160 },
+      { text: '— ÉQUIPE —', color: '#ff8888', size: 16, y: 190 },
+      { text: 'Concept : Full Arcade', color: '#ccc', size: 14, y: 220 },
+      { text: 'Programmation : Full Arcade', color: '#ccc', size: 14, y: 240 },
+      { text: 'Sprites : pixel-art par code', color: '#ccc', size: 14, y: 260 },
+      { text: 'Musique : Web Audio API', color: '#ccc', size: 14, y: 280 },
+      { text: '', y: 310 },
+      { text: '— BOSS VAINCUS —', color: '#ff8888', size: 16, y: 340 },
+      { text: 'Poulpo le Rouge', color: '#fff', size: 13, y: 370 },
+      { text: 'Kraken Doré', color: '#fff', size: 13, y: 390 },
+      { text: 'Plante Carnivore', color: '#fff', size: 13, y: 410 },
+      { text: 'Bonhomme de Neige', color: '#fff', size: 13, y: 430 },
+      { text: 'Roi Démon', color: '#fff', size: 13, y: 450 },
+      { text: 'Requin Mutant', color: '#fff', size: 13, y: 470 },
+      { text: 'Sphinx', color: '#fff', size: 13, y: 490 },
+      { text: 'Robot Géant', color: '#fff', size: 13, y: 510 },
+      { text: 'Fantôme', color: '#fff', size: 13, y: 530 },
+      { text: 'Extraterrestre', color: '#fff', size: 13, y: 550 },
+      { text: 'Roi Poulpo', color: '#ffcc00', size: 15, y: 570 },
+      { text: '', y: 600 },
+      { text: '— REMERCIEMENTS —', color: '#ff8888', size: 16, y: 630 },
+      { text: 'Merci d\'avoir joué !', color: '#ffff00', size: 20, y: 670 },
+      { text: '', y: 700 },
+      { text: 'Tu es un vrai héros,', color: '#fff', size: 14, y: 740 },
+      { text: 'brave pingouin !', color: '#fff', size: 14, y: 760 },
+      { text: '', y: 790 },
+      { text: 'FIN', color: '#ffcc00', size: 32, y: 830 },
+    ];
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const c of credits) {
+      if (!c.text) continue;
+      const y = c.y + scrollY;
+      if (y < -30 || y > H + 30) continue;
+      ctx.fillStyle = c.color;
+      ctx.font = `bold ${c.size}px monospace`;
+      ctx.fillText(c.text, W/2, y);
+    }
+    if (Math.floor(Date.now()/500) % 2 === 0) {
+      ctx.fillStyle = '#666';
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText(isTouch ? 'TAP pour continuer' : 'ENTRÉE pour continuer', W/2, H - 15);
+    }
+    return;
+  }
+
+  // ========== SCÈNE 5 : SCORE FINAL ==========
+  if (endingScene === 5) {
+    const g = ctx.createLinearGradient(0,0,W,H);
+    g.addColorStop(0, '#1a0a05');
+    g.addColorStop(0.5, '#3a1a05');
+    g.addColorStop(1, '#1a0a05');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,W,H);
+    for (let i=0; i<40; i++) {
+      const cx = (i*73 + Date.now()/25) % W;
+      const cy = (i*47 + Date.now()/15) % H;
+      const rot = (Date.now()/200 + i) % (Math.PI*2);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(rot);
+      ctx.fillStyle = ['#f1c40f','#e74c3c','#3498db','#2ecc71','#9b59b6'][i%5];
+      ctx.fillRect(-3, -3, 6, 6);
+      ctx.restore();
+    }
+    const pulse = 1 + Math.sin(Date.now()/200) * 0.05;
+    ctx.save();
+    ctx.translate(W/2, 40);
+    ctx.scale(pulse, pulse);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = 'bold 40px monospace';
+    ctx.fillStyle = '#000'; ctx.fillText('VICTOIRE !', 4, 4);
+    ctx.fillStyle = '#ffff00'; ctx.fillText('VICTOIRE !', 0, 0);
+    ctx.fillStyle = '#ff4444'; ctx.fillText('VICTOIRE !', -2, -2);
+    ctx.restore();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 16px monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('Tu as vaincu les 10 mondes', W/2, 90);
+    ctx.fillText('et le Roi Poulpo !', W/2, 112);
+    ctx.fillStyle = '#ffcc00';
+    ctx.font = 'bold 26px monospace';
+    ctx.fillText(`Score final : ${score}`, W/2, 150);
+    if (score >= highScore && score > 0) {
+      ctx.fillStyle = '#ffff00';
+      ctx.font = 'bold 16px monospace';
+      ctx.fillText('★ NOUVEAU RECORD ★', W/2, 180);
+    }
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText(`Vies restantes : ${lives}`, W/2, 210);
+    const btnW = 200, btnH = 50;
+    const b1x = W/2 - btnW/2, b1y = 240;
+    ctx.fillStyle = 'rgba(0,200,0,0.5)';
+    ctx.fillRect(b1x, b1y, btnW, btnH);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.strokeRect(b1x, b1y, btnW, btnH);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 20px monospace';
+    ctx.fillText('REJOUER', W/2, b1y + btnH/2);
+    const b2y = b1y + btnH + 15;
+    ctx.fillStyle = 'rgba(200,0,0,0.5)';
+    ctx.fillRect(b1x, b2y, btnW, btnH);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.strokeRect(b1x, b2y, btnW, btnH);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 20px monospace';
+    ctx.fillText('MENU', W/2, b2y + btnH/2);
+    return;
+  }
+}
+
+// ============ LOOP ============
+function loop() {
+  switch (gameState) {
+    case 'title': updateTitle(); drawTitle(); break;
+    case 'menu': updateMenu(); drawMenu(); break;
+    case 'options': updateOptions(); drawOptions(); break;
+    case 'credits': updateCredits(); drawCredits(); break;
+    case 'playing': update(); drawGame(); break;
+    case 'victory': updateVictory(); drawVictory(); break;
+    case 'fly': updateFly(); drawFly(); break;
+    case 'transition': updateTransition(); drawTransition(); break;
+    case 'paused': updatePaused(); drawPaused(); break;
+    case 'gameover': updateGameover(); drawGameover(); break;
+    case 'ending': updateEnding(); drawEnding(); break;
+    case 'win': updateWin(); drawWin(); break;
+  }
+  clearJustPressed();
+  requestAnimationFrame(loop);
+}
+
+canvas.addEventListener('click', () => { if (!audioCtx) { initAudio(); startMusic(); } });
+window.addEventListener('keydown', () => { if (!audioCtx) { initAudio(); startMusic(); } }, {once:true});
+loop();
+</script>
+</body>
+</html>
