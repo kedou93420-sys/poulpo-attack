@@ -24,7 +24,7 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      # ✅ v4.0.4 + platform-tools ET build-tools
+      # ✅ v4.0.4 + platform-tools + build-tools
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4.0.4
         with:
@@ -63,21 +63,19 @@ jobs:
       - name: Sync Capacitor
         run: npx cap sync
 
-      # ✅ Ajoute AppTheme dans un fichier SÉPARÉ (ne pas écraser styles.xml)
-      - name: Create Fullscreen Theme
+      # ✅ Modifie styles.xml EXISTANT (pas de doublon)
+      - name: Patch Styles for Fullscreen
         run: |
-          mkdir -p android/app/src/main/res/values
-          cat << 'EOF' > android/app/src/main/res/values/styles_fullscreen.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
-                  <item name="android:windowFullscreen">true</item>
-              </style>
-              <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
-                  <item name="android:windowFullscreen">true</item>
-              </style>
-          </resources>
-          EOF
+          STYLES_FILE="android/app/src/main/res/values/styles.xml"
+          if [ -f "$STYLES_FILE" ]; then
+            sed -i 's|<style name="AppTheme.NoActionBarLaunch" parent="Theme.AppCompat.DayNight.NoActionBar">|<style name="AppTheme.NoActionBarLaunch" parent="Theme.AppCompat.DayNight.NoActionBar">\n        <item name="android:windowFullscreen">true</item>|' "$STYLES_FILE"
+            echo "styles.xml patché avec succès"
+            cat "$STYLES_FILE"
+          else
+            echo "ERREUR: styles.xml introuvable"
+            find android/app/src/main/res -name "*.xml"
+            exit 1
+          fi
 
       - name: Build APK (debug)
         run: |
