@@ -1,0 +1,13 @@
+{
+  "name": "poulpo-attack",
+  "version": "1.0.0",
+  "description": "Poulpo Attack - Shoot'em up",
+  "author": "Full Arcade",
+  "dependencies": {
+    "@capacitor/android": "^6.0.0",
+    "@capacitor/core": "^6.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.0.0"
+  }
+}
