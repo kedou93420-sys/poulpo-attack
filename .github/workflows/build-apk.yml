@@ -24,11 +24,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      # ✅ v4 au lieu de v3 + platform-tools explicite
+      # ✅ v4.0.4 + platform-tools ET build-tools
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@v4.0.4
         with:
-          packages: 'platform-tools'
+          packages: 'platform-tools build-tools;34.0.0'
 
       # Miroir Maven Google pour éviter les 429
       - name: Configure Maven Mirror
