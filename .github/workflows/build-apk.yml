@@ -43,19 +43,17 @@ jobs:
 
       # --- 1. Ajouter le thème plein écran ---
       - name: Create Fullscreen Theme
-        run: |
-          mkdir -p android/app/src/main/res/values
-          cat << 'EOF' > android/app/src/main/res/values/styles.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <style name="AppTheme.NoActionBarLaunch" parent="Theme.AppCompat.DayNight.NoActionBar">
-                  <item name="android:windowFullscreen">true</item>
-                  <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
-                  <item name="android:windowBackground">@black</item>
-              </style>
-              <color name="black">#000000</color>
-          </resources>
-          EOF
+  run: |
+    mkdir -p android/app/src/main/res/values
+    cat << 'EOF' > android/app/src/main/res/values/styles.xml
+    <?xml version="1.0" encoding="utf-8"?>
+    <resources>
+        <style name="AppTheme.NoActionBarLaunch" parent="Theme.AppCompat.DayNight.NoActionBar">
+            <item name="android:windowFullscreen">true</item>
+            <item name="android:windowBackground">@android:color/black</item>
+        </style>
+    </resources>
+    EOF
 
       # --- 2. Configurer le manifeste Android ---
       - name: Configure AndroidManifest
