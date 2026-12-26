@@ -63,16 +63,18 @@ jobs:
       - name: Sync Capacitor
         run: npx cap sync
 
-      # Thème plein écran simple
+      # ✅ Ajoute AppTheme dans un fichier SÉPARÉ (ne pas écraser styles.xml)
       - name: Create Fullscreen Theme
         run: |
           mkdir -p android/app/src/main/res/values
-          cat << 'EOF' > android/app/src/main/res/values/styles.xml
+          cat << 'EOF' > android/app/src/main/res/values/styles_fullscreen.xml
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <style name="AppTheme.NoActionBarLaunch" parent="Theme.AppCompat.DayNight.NoActionBar">
+              <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
                   <item name="android:windowFullscreen">true</item>
-                  <item name="android:windowBackground">#000000</item>
+              </style>
+              <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+                  <item name="android:windowFullscreen">true</item>
               </style>
           </resources>
           EOF
