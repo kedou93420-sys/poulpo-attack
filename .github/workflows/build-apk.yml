@@ -29,7 +29,7 @@ jobs:
         with:
           packages: platform-tools
 
-      # Miroir Maven Google pour éviter les erreurs 429
+      # Miroir Maven Google pour éviter les erreurs 429 Too Many Requests
       - name: Configure Maven Mirror
         run: |
           mkdir -p ~/.gradle/init.d
@@ -62,7 +62,7 @@ jobs:
       - name: Sync Capacitor
         run: npx cap sync
 
-      # Thème plein écran simple (sans Java, sans sed)
+      # Thème plein écran (sans erreur @black)
       - name: Create Fullscreen Theme
         run: |
           mkdir -p android/app/src/main/res/values
