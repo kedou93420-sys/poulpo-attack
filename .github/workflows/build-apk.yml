@@ -29,7 +29,7 @@ jobs:
         with:
           packages: platform-tools
 
-      # --- Miroir Maven Google pour éviter les erreurs 429 Too Many Requests ---
+      # Miroir Maven Google pour éviter les erreurs 429
       - name: Configure Maven Mirror
         run: |
           mkdir -p ~/.gradle/init.d
@@ -62,7 +62,7 @@ jobs:
       - name: Sync Capacitor
         run: npx cap sync
 
-      # --- Thème plein écran (couleur #000000 pour éviter l'erreur @black) ---
+      # Thème plein écran simple (sans Java, sans sed)
       - name: Create Fullscreen Theme
         run: |
           mkdir -p android/app/src/main/res/values
@@ -75,66 +75,6 @@ jobs:
               </style>
           </resources>
           EOF
-
-      # --- Forcer le mode paysage + plein écran immersif dans MainActivity ---
-      - name: Configure MainActivity
-        run: |
-          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)
-          DIR=$(dirname "$MAIN_ACT")
-          cat << 'EOF' > "$MAIN_ACT"
-          package com.fullarcade.poulpo;
-
-          import android.content.pm.ActivityInfo;
-          import android.os.Bundle;
-          import android.view.View;
-          import android.view.WindowManager;
-          import com.getcapacitor.BridgeActivity;
-
-          public class MainActivity extends BridgeActivity {
-              @Override
-              public void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-
-                  // Force le mode paysage
-                  setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
-
-                  // Plein écran immersif (cache statut + barre de navigation)
-                  getWindow().setFlags(
-                      WindowManager.LayoutParams.FLAG_FULLSCREEN,
-                      WindowManager.LayoutParams.FLAG_FULLSCREEN
-                  );
-
-                  getWindow().getDecorView().setSystemUiVisibility(
-                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                      | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                      | View.SYSTEM_UI_FLAG_FULLSCREEN
-                  );
-              }
-
-              @Override
-              public void onWindowFocusChanged(boolean hasFocus) {
-                  super.onWindowFocusChanged(hasFocus);
-                  if (hasFocus) {
-                      getWindow().getDecorView().setSystemUiVisibility(
-                          View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                          | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                          | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                          | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                          | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                          | View.SYSTEM_UI_FLAG_FULLSCREEN
-                      );
-                  }
-              }
-          }
-          EOF
-
-      # --- Ajoute hardwareAccelerated dans le manifeste ---
-      - name: Configure AndroidManifest
-        run: |
-          sed -i 's|<application|<application android:hardwareAccelerated="true"|g' android/app/src/main/AndroidManifest.xml
 
       - name: Build APK (debug)
         run: |
