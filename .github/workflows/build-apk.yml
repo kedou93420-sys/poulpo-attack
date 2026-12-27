@@ -1,4 +1,4 @@
-name: Build APK
+name: Build AAB Release
 
 on:
   push:
@@ -24,13 +24,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      # ✅ v4.0.4 + platform-tools + build-tools
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4.0.4
         with:
           packages: 'platform-tools build-tools;34.0.0'
 
-      # Miroir Maven Google pour éviter les 429
       - name: Configure Maven Mirror
         run: |
           mkdir -p ~/.gradle/init.d
@@ -63,28 +61,51 @@ jobs:
       - name: Sync Capacitor
         run: npx cap sync
 
-      # ✅ Modifie styles.xml EXISTANT (pas de doublon)
       - name: Patch Styles for Fullscreen
         run: |
           STYLES_FILE="android/app/src/main/res/values/styles.xml"
-          if [ -f "$STYLES_FILE" ]; then
-            sed -i 's|<style name="AppTheme.NoActionBarLaunch" parent="Theme.AppCompat.DayNight.NoActionBar">|<style name="AppTheme.NoActionBarLaunch" parent="Theme.AppCompat.DayNight.NoActionBar">\n        <item name="android:windowFullscreen">true</item>|' "$STYLES_FILE"
-            echo "styles.xml patché avec succès"
-            cat "$STYLES_FILE"
-          else
-            echo "ERREUR: styles.xml introuvable"
-            find android/app/src/main/res -name "*.xml"
-            exit 1
-          fi
+          sed -i 's|<style name="AppTheme.NoActionBarLaunch" parent="Theme.AppCompat.DayNight.NoActionBar">|<style name="AppTheme.NoActionBarLaunch" parent="Theme.AppCompat.DayNight.NoActionBar">\n        <item name="android:windowFullscreen">true</item>|' "$STYLES_FILE"
 
-      - name: Build APK (debug)
+      - name: Decode Keystore
+        run: |
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > android/app/upload-keystore.jks
+
+      - name: Configure Release Signing
+        run: |
+          python3 - << 'EOF'
+          with open("android/app/build.gradle", "r") as f:
+              content = f.read()
+
+          signing_config = """
+              signingConfigs {
+                  release {
+                      storeFile file('upload-keystore.jks')
+                      storePassword System.getenv("KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("KEY_ALIAS")
+                      keyPassword System.getenv("KEY_PASSWORD")
+                  }
+              }
+          """
+
+          content = content.replace("android {", "android {" + signing_config, 1)
+          content = content.replace("buildTypes {", "buildTypes {\n        release {\n            signingConfig signingConfigs.release\n            minifyEnabled false\n        }", 1)
+
+          with open("android/app/build.gradle", "w") as f:
+              f.write(content)
+          EOF
+
+      - name: Build AAB (release)
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew bundleRelease
 
-      - name: Upload APK
+      - name: Upload AAB
         uses: actions/upload-artifact@v4
         with:
-          name: poulpo-attack-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: poulpo-attack-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
